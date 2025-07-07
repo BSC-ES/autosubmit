@@ -1584,6 +1584,7 @@ class AutosubmitConfig:
             if isinstance(mails, str):
                 mails = [mail for mail in re.split(r"[\s,;]+", mails) if mail]
             self.experiment_data["MAIL"]["TO"] = mails
+            self.experiment_data["MAIL"]["ATTACHMENT"] = parser_data["MAIL"].get("ATTACHMENT", False)
 
             for mail in self.experiment_data["MAIL"]["TO"]:
                 if not self.is_valid_mail_address(mail):
