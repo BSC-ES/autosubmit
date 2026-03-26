@@ -214,6 +214,10 @@ def test_recipients_list(
     mail_notifier = create_mail_notifier(exp, smtp_port)
 
     if expected_error_message:
+        with pytest.raises((ValueError, TypeError), match=expected_error_message):
+            mail_notifier.notify_status_change(exp.expid, job_name, Status.VALUE_TO_KEY[Status.RUNNING],
+                Status.VALUE_TO_KEY[Status.FAILED], list_recipients  # type: ignore
+            )
         mock_printlog = mocker.patch.object(Log, 'printlog')
         mail_notifier.notify_status_change(
             exp.expid, job_name, Status.VALUE_TO_KEY[Status.RUNNING], Status.VALUE_TO_KEY[Status.FAILED],
@@ -227,6 +231,7 @@ def test_recipients_list(
             exp.expid, job_name, Status.VALUE_TO_KEY[Status.RUNNING], Status.VALUE_TO_KEY[Status.FAILED],
             list_recipients
         )
+
         response = get_mailhog_messages(api_base)
         assert len(response.json()["items"][0]["Raw"]["To"]) == expected_recipients
 

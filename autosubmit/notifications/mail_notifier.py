@@ -1,4 +1,4 @@
-# Copyright 2015-2025 Earth Sciences Department, BSC-CNS 
+ # Copyright 2015-2026 Earth Sciences Department, BSC-CNS
 # 
 # This file is part of Autosubmit. 
 # 
@@ -93,6 +93,7 @@ def _attach_file(file_path: Path, message: MIMEMultipart) -> None:
             code=6011,
             message='An error has occurred while attaching log files to a warning email about remote_platforms',
             trace=str(e))
+
 
 def _generate_message_text(
         exp_id: str,
@@ -253,6 +254,15 @@ def _get_valid_recipients(mail_to: str | list | tuple) -> list[str]:
 class MailNotifier:
 
     def _collect_logfiles(self, message, exp_id):
+        """Collect the logfiles of an experiment to attach to the mail message.
+
+        :param message: Message to have the files attached to.
+        :type message: MIMEMultipart
+        :param exp_id: expid of the experiment that has a report.
+        :type exp_id: str
+
+        :raises AutosubmitError: The file cannot be attached.
+        """
         run_log_files = [f for f in self.config.expid_aslog_dir(
             exp_id).glob('*_run.log') if Path(f).is_file()]
         if run_log_files:
@@ -261,11 +271,14 @@ class MailNotifier:
             try:
                 compressed_run_log = _compress_file(temp_dir, latest_run_log)
                 _attach_file(compressed_run_log, message)
+                Log.info("File was successfully compressed!")
             except AutosubmitError as e:
                 Log.printlog(code=e.code, message=e.message)
             finally:
                 if temp_dir:
                     temp_dir.cleanup()
+        else:
+            Log.info(f"No Log files for the experiment {exp_id} were found")
 
     def notify_experiment_status(
             self,
