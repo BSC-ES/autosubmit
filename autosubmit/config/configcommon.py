@@ -1544,7 +1544,7 @@ class AutosubmitConfig:
                     ]
                 ]
             for platform_name, platform_data in parser_data.get(
-                "PLATFORMS", {}
+                    "PLATFORMS", {}
             ).items():
                 platform_totaljobs = (
                     platform_data.get("TOTALJOBS", None)
@@ -1577,14 +1577,15 @@ class AutosubmitConfig:
         if wrappers_info:
             self.check_wrapper_conf(wrappers_info)
         if (
-            parser_data.get("MAIL", "") != ""
-            and str(parser_data["MAIL"].get("NOTIFICATIONS", "false")).lower() == "true"
+                parser_data.get("MAIL", "") != ""
+                and str(parser_data["MAIL"].get("NOTIFICATIONS", "false")).lower() == "true"
         ):
             mails = parser_data["MAIL"].get("TO", "")
             if isinstance(mails, str):
                 mails = [mail for mail in re.split(r"[\s,;]+", mails) if mail]
             self.experiment_data["MAIL"]["TO"] = mails
             self.experiment_data["MAIL"]["ATTACHMENT"] = parser_data["MAIL"].get("ATTACHMENT", False)
+            self.experiment_data["MAIL"]["FAILURE_MAIL_ATTACHMENT"] = bool(parser_data["MAIL"].get("FAILURE_MAIL_ATTACHMENT", False))
 
             for mail in self.experiment_data["MAIL"]["TO"]:
                 if not self.is_valid_mail_address(mail):

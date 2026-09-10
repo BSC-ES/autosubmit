@@ -142,12 +142,13 @@ def restore_platforms(platform_to_test, mail_notify=False, as_conf=None, expid=N
                         f" you need to contact your sysadmin"
                     )
         except Exception:
-            try:
+            with suppress(Exception):
                 if mail_notify:
                     email = as_conf.get_mails_to()
                     Notifier.notify_experiment_status(MailNotifier(), expid, email, platform)
             platform_issues += f"\n[{platform.name}] Connection Unsuccessful to host {platform.host} "
             issues += platform_issues
+            Log.warning(f"Error restoring platform [{platform.name}] host [{platform.host}]: {str(e)}")
             continue
         if platform.check_remote_permissions():
             Log.result(

@@ -50,11 +50,8 @@ def _compress_file(
     The function returns a ``Path`` of the archive file.
 
     :param temporary_directory: The temporary directory.
-    :type temporary_directory: TemporaryDirectory
     :param file_path: The path of the file to be compressed.
-    :type file_path: Path
     :return: The Path object of the compressed file.
-    :rtype: str
     :raises AutosubmitError: The file cannot be compressed.
     """
     try:
@@ -75,9 +72,7 @@ def _attach_file(file_path: Path, message: MIMEMultipart) -> None:
     The attachment file name will be the same name of the ``file_path``.
 
     :param file_path: The path of the file to be attached.
-    :type file_path: Path
     :param message: The message for the file to be attached to.
-    :type message: MIMEMultipart
     :raises AutosubmitError: The file cannot be attached.
     """
     try:
@@ -103,13 +98,9 @@ def _generate_message_text(
     """Generate email body to notify about status change.
 
     :param exp_id: The experiment id.
-    :type exp_id: str
     :param job_name: The name of the job.
-    :type job_name: str
     :param prev_status: The previous status.
-    :type prev_status: str
     :param status: The current status.
-    :type status: str
     :return: The body of the email message.
     """
     return dedent(f'''\
@@ -127,11 +118,8 @@ def _generate_message_experiment_status(
     """Generate email body for the experiment status notification.
 
     :param exp_id: The experiment id.
-    :type exp_id: str
     :param platform: The platform.
-    :type platform: Platform
     :return: The email body for the experiment status notification.
-    :rtype: str
     """
     return dedent(f'''\
         Autosubmit notification: Remote Platform issues\n
@@ -154,15 +142,11 @@ def _generate_message_cpmip_threshold_violations(
     """Generate email body for CPMIP threshold violations.
     
     :param exp_id: The experiment id.
-    :type exp_id: str
     :param job_name: The name of the job.
-    :type job_name: str
     :param violations: A dictionary containing the CPMIP threshold violations.
                        Each violation dict contains 'threshold', 'accepted_error', 
                        'comparison', 'bound', and 'real_value' keys.
-    :type violations: dict[str, dict]
     :return: The email body for CPMIP threshold violations.
-    :rtype: str
     """
     
     details = []
@@ -253,18 +237,14 @@ def _get_valid_recipients(mail_to: str | list | tuple) -> list[str]:
 
 class MailNotifier:
 
-    def _collect_logfiles(self, message, exp_id):
+    def _collect_logfiles(self, message: MIMEMultipart, exp_id: str):
         """Collect the logfiles of an experiment to attach to the mail message.
 
         :param message: Message to have the files attached to.
-        :type message: MIMEMultipart
         :param exp_id: expid of the experiment that has a report.
-        :type exp_id: str
-
         :raises AutosubmitError: The file cannot be attached.
         """
-        run_log_files = [f for f in self.config.expid_aslog_dir(
-            exp_id).glob('*_run.log') if Path(f).is_file()]
+        run_log_files = [f for f in BasicConfig.expid_aslog_dir(exp_id).glob('*_run.log') if Path(f).is_file()]
         if run_log_files:
             latest_run_log: Path = max(run_log_files)
             temp_dir = TemporaryDirectory()
@@ -284,7 +264,9 @@ class MailNotifier:
             self,
             exp_id: str,
             mail_to: str | list[str],
-            platform: "Platform") -> None:
+            platform: "Platform",
+            attach_to_mail: bool = False,
+    ) -> None:
         """Send email notifications.
 
         The latest run_log file (we consider latest the last one sorting
@@ -293,6 +275,7 @@ class MailNotifier:
         :param exp_id: The experiment id.
         :param mail_to: The recipients, as configured in ``MAIL.TO``.
         :param platform: The platform.
+        :param attach_to_mail: flag to add or ignore attachments
         """
         mail_to = _get_valid_recipients(mail_to)
         if not mail_to:
@@ -300,12 +283,12 @@ class MailNotifier:
 
         message_text = _generate_message_experiment_status(exp_id, platform)
         message = MIMEMultipart()
-        message['From'] = email.utils.formataddr(
-            ('Autosubmit', BasicConfig.MAIL_FROM))
+        message['From'] = email.utils.formataddr(('Autosubmit', BasicConfig.MAIL_FROM))
         message['Subject'] = '[Autosubmit] Warning: a remote platform is malfunctioning'
         message['Date'] = email.utils.formatdate(localtime=True)
         message.attach(MIMEText(message_text))
-        self._collect_logfiles(message, exp_id)
+        if attach_to_mail:
+            self._collect_logfiles(message, exp_id)
 
         run_log_files = [f for f in BasicConfig.expid_aslog_dir(
             exp_id).glob('*_run.log') if Path(f).is_file()]
@@ -329,7 +312,9 @@ class MailNotifier:
             job_name: str,
             prev_status: str,
             status: str,
-            mail_to: str | list[str]) -> None:
+            mail_to: str | list[str],
+            attach_to_mail: bool = False,
+    ) -> None:
         """Send an email notifying that a job changed status.
 
         :param exp_id: The experiment id.
@@ -342,21 +327,21 @@ class MailNotifier:
         if not mail_to:
             return
 
-        message_text = _generate_message_text(
-            exp_id, job_name, prev_status, status)
+        _check_mail_address(mail_to)
+        message_text = _generate_message_text(exp_id, job_name, prev_status, status)
         message = MIMEMultipart()
         message['From'] = email.utils.formataddr(
             ('Autosubmit', BasicConfig.MAIL_FROM))
         message['Subject'] = f'[Autosubmit] The job {job_name} status has changed to {status}'
         message['Date'] = email.utils.formatdate(localtime=True)
-        if status == "FAILED":
+        if status == "FAILED" and attach_to_mail:
             message.attach(MIMEText(message_text))
             self._collect_logfiles(message, exp_id)
 
         for mail in mail_to:  # expects a list
             message['To'] = email.utils.formataddr((mail, mail))
             try:
-                self._send_mail(self.config.MAIL_FROM, mail, message)
+                self._send_mail(BasicConfig.MAIL_FROM, mail, message)
             except BaseException as e:
                 Log.printlog(
                     f'Trace:{str(e)}\nAn error has occurred while sending a mail '

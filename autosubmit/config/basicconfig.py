@@ -79,6 +79,7 @@ class BasicConfig:
     CUSTOM_PLATFORMS_PATH = ""
     DEFAULT_JOBS_CONF = ""
     SMTP_SERVER = ""
+    ATTACHMENT = ''
     MAIL_FROM = ""
     ALLOWED_HOSTS: str | dict = ""
     DENIED_HOSTS: str | dict = ""
