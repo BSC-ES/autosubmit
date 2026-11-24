@@ -59,6 +59,7 @@ several bug fixes and enhancements to improve the overall user experience.
 - Ensure Autosubmit deletes PostgreSQL database schemas when deleting an experiment #3383
 - Fix the `experiment_run` lifecycle so only `run` opens a run: `create` marks it as pending and later runs continue it. This stops historical `structure_data` edges from being duplicated across run ids #3178.
 - Vertical wrappers now always wrap a single dependent lineage with one job per level, following static dependencies across dates, members, chunks and splits. Independent jobs no longer share a package #3106
+- Fixed `updated_list_<EXPID>.txt` skipping status changes for jobs that were not loaded in memory #3275
 
 **New Features:**
 
@@ -86,24 +87,8 @@ several bug fixes and enhancements to improve the overall user experience.
 
 **Upgrading from 4.1 to 4.2:**
 
-- Start conditions (`STATUS`) are a set of exact statuses, as a comma or whitespace separated
-  string or a YAML list. When `STATUS` is omitted the dependency waits for `SUCCEEDED`
-  (`COMPLETED` or `SKIPPED`).
-  `SUCCEEDED` expands to `COMPLETED`/`SKIPPED` and `FINISHED` expands to
-  `COMPLETED`/`SKIPPED`/`FAILED`. `COMPLETED` and `SKIPPED` are distinct, and `UNKNOWN` and
-  `SUSPENDED` are not valid `STATUS` values. #3262
-- The ordered behaviour is gone. A parent that already moved past the selected status no longer
-  satisfies the dependency. Experiments using a non-default `STATUS` (for example `QUEUING`,
-  `READY`) must add the statuses the parent can reach, for example `STATUS: 'RUNNING,SUCCEEDED'`,
-  or use `SUCCEEDED`/`FINISHED`.
-- The `?` weak-dependency suffix is no longer accepted. Enabled `FAIL_OK` and `OPTIONAL` flags are
-  rejected. Use an explicit `STATUS` list, or `FINISHED` when any outcome is acceptable. Disabled
-  flags are ignored.
-- The workflow is stored in the database. The `job_list.pkl` written by 4.1 is no longer read.
-- To upgrade an experiment, stop it, update the start conditions in `conf/*.yml`, run
-  `autosubmit updateversion <EXPID>`, `autosubmit create <EXPID> -f -np`, and
-  `autosubmit recovery <EXPID> -s --all`. Then resume it with `autosubmit run <EXPID> -v`.
-  See the "Upgrading from 4.1 to 4.2" section in the user guide.
+- See the "Upgrading from 4.1" section in the user guide (`docs/source/userguide/upgrading.rst`)
+  for the `STATUS` start-condition migration, the database changes and the full upgrade procedure. #3275
 
 **Memory and Performance Improvements**:
 
