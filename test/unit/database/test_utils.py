@@ -17,10 +17,20 @@
 
 """Unit tests for ``autosubmit.database.utils``."""
 
+from collections.abc import Callable, Iterator
 from unittest.mock import MagicMock
 
 import pytest
-from sqlalchemy import Column, Integer, MetaData, String, Table
+from sqlalchemy import (
+    Column,
+    Engine,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    create_engine,
+    select,
+)
 from sqlalchemy.dialects import postgresql
 
 from autosubmit.database.utils import (
@@ -51,6 +61,17 @@ UNKEYED_TABLE = Table(
     Column("value", String, nullable=False),
 )
 """Legacy table without primary key nor unique constraints."""
+
+
+@pytest.fixture
+def sqlite_engine() -> Iterator[Engine]:
+    """An in-memory SQLite engine with the test tables created."""
+    engine = create_engine("sqlite://")
+    METADATA.create_all(engine)
+    try:
+        yield engine
+    finally:
+        engine.dispose()
 
 
 @pytest.mark.parametrize(
@@ -113,11 +134,43 @@ def test_chunked_empty() -> None:
     assert list(chunked([], 3)) == []
 
 
-def test_upsert_or_replace_uses_upsert_on_postgres() -> None:
-    """PostgreSQL tables are created by SQLAlchemy, so the upsert operation is used."""
+@pytest.mark.parametrize("func", [execute_upsert, execute_replace])
+def test_upsert_and_replace_empty_index_elements(func: Callable[..., int]) -> None:
+    """Upsert and replace require at least one key column."""
+    with pytest.raises(ValueError, match="at least one column"):
+        func(MagicMock(), KEYED_TABLE, {"id": 1, "name": "a", "value": "b"}, [])
+
+
+@pytest.mark.parametrize("func", [execute_upsert, execute_replace])
+def test_upsert_and_replace_missing_key_columns(func: Callable[..., int]) -> None:
+    """Upsert and replace require all key columns to be present in the values."""
+    with pytest.raises(ValueError, match="missing key columns"):
+        func(MagicMock(), KEYED_TABLE, {"name": "a", "value": "b"}, ["id"])
+
+
+def test_execute_upsert_rejects_unsupported_dialects() -> None:
+    """Only dialects with upsert implementations are supported."""
+    conn = MagicMock()
+    conn.dialect.name = "random-dialect"
+
+
+    with pytest.raises(ValueError, match="not implemented for dialect random-dialect"):
+        execute_upsert(conn, KEYED_TABLE, {"id": 1, "name": "a", "value": "b"}, ["id"])
+
+
+@pytest.mark.parametrize(
+    "dialect",
+    [
+        "sqlite",
+        "postgresql",
+    ],
+)
+def test_upsert_or_replace_uses_upsert_for_postgres() -> None:
+    """PostgreSQL tables are created with a primary key or unique index, so upsert is used."""
     conn = MagicMock()
     conn.dialect.name = "postgresql"
     conn.execute.return_value.rowcount = 1
+
 
     rowcount = upsert_or_replace(conn, KEYED_TABLE, {"id": 1, "name": "a", "value": "b"}, ["id"])
 
@@ -125,4 +178,19 @@ def test_upsert_or_replace_uses_upsert_on_postgres() -> None:
     conn.execute.assert_called_once()
     statement = conn.execute.call_args.args[0]
     sql = str(statement.compile(dialect=postgresql.dialect()))
-    assert "ON CONFLICT" in sql
+    assert "ON CONFLICT (id) DO UPDATE SET name" in sql
+
+
+def test_upsert_or_replace_uses_replace_on_sqlite(sqlite_engine) -> None:
+    """SQLite tables are created without a primary key or unique index, delete + insert is used."""
+    with sqlite_engine.begin() as conn:
+        upsert_or_replace(conn, UNKEYED_TABLE, {"id": 1, "name": "a", "value": "old"}, ["id"])
+        upsert_or_replace(conn, UNKEYED_TABLE, {"id": 1, "name": "a", "value": "new"}, ["id"])
+
+    with sqlite_engine.connect() as conn:
+        rows = conn.execute(select(UNKEYED_TABLE)).all()
+
+    assert len(rows) == 1
+    assert rows[0].id == 1
+    assert rows[0].name == "a"
+    assert rows[0].value == "new"
