@@ -19,11 +19,12 @@
 
 from typing import Any
 
-from sqlalchemy import Table, delete, insert, select
+from sqlalchemy import Table, delete, select
 
 from autosubmit.config.basicconfig import BasicConfig
 from autosubmit.database.models.tables import TableRegistry
 from autosubmit.database.session import get_engine
+from autosubmit.database.utils import execute_upsert
 
 
 class ExperimentDetailsManager:
@@ -61,6 +62,9 @@ class ExperimentDetailsManager:
     ) -> None:
         """Upsert the details of an experiment.
 
+        The row is keyed by ``exp_id``, which is the primary key of the table.
+        Both PostgreSQL and SQLite support the ``UPSERT`` operation.
+
         :param exp_id: The id of the experiment.
         :param user: The user that created the experiment.
         :param created: The creation date of the experiment.
@@ -68,18 +72,16 @@ class ExperimentDetailsManager:
         :param branch: The branch of the experiment.
         :param hpc: The HPC of the experiment.
         """
-        with self.engine.connect() as conn, conn.begin():
-            conn.execute(delete(self.table).where(self.table.c.exp_id == exp_id))
-            conn.execute(
-                insert(self.table).values(
-                    exp_id=exp_id,
-                    user=user,
-                    created=created,
-                    model=model,
-                    branch=branch,
-                    hpc=hpc,
-                )
-            )
+        values = {
+            "exp_id": exp_id,
+            "user": user,
+            "created": created,
+            "model": model,
+            "branch": branch,
+            "hpc": hpc,
+        }
+        with self.engine.begin() as conn:
+            execute_upsert(conn, self.table, values, ["exp_id"])
 
     def delete_details(self, exp_id: int) -> None:
         """Delete the details of an experiment by its id.

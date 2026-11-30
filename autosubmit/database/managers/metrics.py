@@ -20,12 +20,12 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import delete, insert
 from sqlalchemy.schema import CreateSchema, CreateTable
 
 from autosubmit.config.basicconfig import BasicConfig
 from autosubmit.database import session
 from autosubmit.database.models.tables import TableRegistry
+from autosubmit.database.utils import execute_replace
 
 
 class UserMetricManager:
@@ -60,25 +60,12 @@ class UserMetricManager:
         :param metric_name: The metric name.
         :param metric_value: The metric value.
         """
-        with self.engine.connect() as conn, conn.begin():
-            # Delete the existing metric
-            conn.execute(
-                delete(self.table).where(
-                    self.table.c.run_id == run_id,
-                    self.table.c.job_name == job_name,
-                    self.table.c.metric_name == metric_name,
-                )
-            )
-
-            # Insert the new metric
-            conn.execute(
-                insert(self.table).values(
-                    run_id=run_id,
-                    job_name=job_name,
-                    metric_name=metric_name,
-                    metric_value=str(metric_value),
-                    modified=datetime.now(tz=timezone.utc).isoformat(
-                        timespec="seconds"
-                    ),
-                )
-            )
+        values = {
+            "run_id": run_id,
+            "job_name": job_name,
+            "metric_name": metric_name,
+            "metric_value": str(metric_value),
+            "modified": datetime.now(tz=timezone.utc).isoformat(timespec="seconds"),
+        }
+        with self.engine.begin() as conn:
+            execute_replace(conn, self.table, values, ["run_id", "job_name", "metric_name"])

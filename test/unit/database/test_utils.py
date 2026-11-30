@@ -1,4 +1,4 @@
-# Copyright 2015-2025 Earth Sciences Department, BSC-CNS
+# Copyright 2015-2026 Earth Sciences Department, BSC-CNS
 #
 # This file is part of Autosubmit.
 #
@@ -19,7 +19,14 @@
 
 import pytest
 
-from autosubmit.database.utils import batch_size_for, chunked, max_params
+from autosubmit.database.utils import (
+    batch_size_for,
+    chunked,
+    execute_replace,
+    execute_upsert,
+    max_params,
+    upsert_or_replace,
+)
 
 
 @pytest.mark.parametrize(
