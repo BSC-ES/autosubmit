@@ -540,3 +540,113 @@ def test_sigint_handler_sets_exit_flag(monkeypatch):
     monkeypatch.setattr(Scheduler, "exit", False)
     _signal_handler(2, None)  # SIGINT = 2
     assert Scheduler.exit is True
+
+
+@pytest.mark.parametrize(
+    "experiment,run_only,result",
+    [
+        (
+            {
+                "EXPERIMENT": {
+                    "RUN_ONLY_MEMBERS": "fc01",
+                },
+            },
+            True,
+            ["fc01"],
+        ),
+        (
+            {
+                "EXPERIMENT": {
+                    "RUN_ONLY_MEMBERS": "fc00 fc01 fc02 fc03 fc04",
+                },
+            },
+            True,
+            ["fc00", "fc01", "fc02", "fc03", "fc04"],
+        ),
+        (
+            {
+                "EXPERIMENT": {
+                    "RUN_ONLY_MEMBERS": "fc0 [1 2 3 4]",
+                },
+            },
+            True,
+            ["fc01", "fc02", "fc03", "fc04"],
+        ),
+        (
+            {
+                "EXPERIMENT": {
+                    "RUN_ONLY_MEMBERS": "fc0 [26-30]",
+                },
+            },
+            True,
+            ["fc026", "fc027", "fc028", "fc029", "fc030"],
+        ),
+        (
+            {
+                "EXPERIMENT": {
+                    "MEMBERS": "fc01",
+                },
+            },
+            False,
+            ["fc01"],
+        ),
+        (
+            {
+                "EXPERIMENT": {
+                    "MEMBERS": "fc00 fc01 fc02 fc03 fc04",
+                },
+            },
+            False,
+            ["fc00", "fc01", "fc02", "fc03", "fc04"],
+        ),
+        (
+            {
+                "EXPERIMENT": {
+                    "MEMBERS": "fc0 [1 2 3 4]",
+                },
+            },
+            False,
+            ["fc01", "fc02", "fc03", "fc04"],
+        ),
+        (
+            {
+                "EXPERIMENT": {
+                    "MEMBERS": "fc0 [26-30]",
+                },
+            },
+            False,
+            ["fc026", "fc027", "fc028", "fc029", "fc030"],
+        ),
+    ],
+)
+def test_get_member_list(
+    autosubmit_config: AutosubmitConfigFactory,
+    monkeypatch,
+    experiment,
+    run_only,
+    result,
+):
+    """Verify signal_handler sets Scheduler.exit = True."""
+    as_conf = autosubmit_config("a000", experiment)
+
+    assert as_conf.get_member_list(run_only=run_only) == result
+
+
+@pytest.mark.parametrize(
+    "files,length",
+    [
+        (["file1.txt"], 1),
+        (["file1.txt", "file2.txt", "file3.txt"], 3),
+        ("file1.txt file2.txt file3.txt", 3),
+        ("file1.txt,file2.txt,file3.txt", 3),
+        ("file1.txt", 1),
+        ("", 1),
+    ],
+)
+def test_normalize_files(
+    autosubmit_config: AutosubmitConfigFactory, monkeypatch, files, length
+):
+    """Verify signal_handler sets Scheduler.exit = True."""
+    as_conf = autosubmit_config("a000", {})
+    list_files = as_conf._normalize_files(files)
+    assert len(list_files) == length and isinstance(list_files, list)
