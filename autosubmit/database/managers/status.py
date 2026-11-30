@@ -95,7 +95,6 @@ class SqlAlchemyExperimentStatusDbManager:
             "modified": HUtils.get_current_datetime()
         }
         with self.status_engine.begin() as conn:
-            # upsert for PostgreSQL, delete + insert for SQLite
             return upsert_or_replace(conn, ExperimentStatusTable, values, ["exp_id"])
 
     def update_exp_status(self, expid: str, status: str = "RUNNING") -> None:

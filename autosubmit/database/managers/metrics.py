@@ -33,14 +33,15 @@ class UserMetricManager:
 
     def __init__(self, expid: str):
         self.expid = expid
+        self.schema: str | None
 
         db_path = BasicConfig.expid_tmp_dir(expid).joinpath(f"metrics_{expid}.db")
 
         if BasicConfig.DATABASE_BACKEND == "postgres":
-            # Postgres backend
+            # Postgres backend: each experiment has its own schema.
             self.schema = self.expid
         else:
-            # SQLite backend
+            # SQLite backend: the database is a per-experiment file, so no schema.
             self.schema = None
 
         self.table_registry = TableRegistry(schema=self.schema)
