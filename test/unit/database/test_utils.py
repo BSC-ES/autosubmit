@@ -158,13 +158,6 @@ def test_execute_upsert_rejects_unsupported_dialects() -> None:
         execute_upsert(conn, KEYED_TABLE, {"id": 1, "name": "a", "value": "b"}, ["id"])
 
 
-@pytest.mark.parametrize(
-    "dialect",
-    [
-        "sqlite",
-        "postgresql",
-    ],
-)
 def test_upsert_or_replace_uses_upsert_for_postgres() -> None:
     """PostgreSQL tables are created with a primary key or unique index, so upsert is used."""
     conn = MagicMock()
