@@ -66,32 +66,32 @@ class AutosubmitConfig:
         self.data_changed = False
         self.ignore_undefined_platforms = False
         self.ignore_file_path = False
-        self.expid = expid
+        self.expid: str = expid
         if not Path(BasicConfig.LOCAL_ROOT_DIR, expid).exists():
             raise OSError(f"Experiment {expid} does not exist")
         self.parser_factory = YAMLParserFactory()
-        self.experiment_data = {}
-        self.last_experiment_data = {}
-        self.data_loops = set()
+        self.experiment_data: dict = {}
+        self.last_experiment_data: dict = {}
+        self.data_loops: set = set()
 
         self.current_loaded_files: dict = {}
         self.conf_folder_yaml = Path(BasicConfig.LOCAL_ROOT_DIR, expid, "conf")
         if not Path(BasicConfig.LOCAL_ROOT_DIR, expid, "conf").exists():
             raise OSError(f"Experiment {expid}/conf does not exist")
-        self.wrong_config = defaultdict(list)
-        self.warn_config = defaultdict(list)
+        self.wrong_config: dict = defaultdict(list)
+        self.warn_config: dict = defaultdict(list)
         self.dynamic_variables: dict = {}
         self.special_dynamic_variables: dict = {}  # variables that will be substituted after all files are loaded
         self.starter_conf: dict = {}
-        self.misc_files = []
+        self.misc_files: list = []
         self.misc_data: dict = {}
-        self.default_parameters = {}
+        self.default_parameters: dict = {}
         self.metadata_folder = Path(self.conf_folder_yaml) / "metadata"
         self._platforms_parser = None
         self._platforms_parser_file = None
         self._exp_parser_file = None
         self._conf_parser_file = None
-        self.hpcarch = None
+        self.hpcarch: str | None = None
 
     @property
     def jobs_data(self) -> dict[str, Any]:
@@ -653,7 +653,7 @@ class AutosubmitConfig:
         :param dependencies: The dependencies to normalize, either as a string or a dictionary.
         :return: A dictionary with normalized dependencies.
         """
-        aux_dependencies = {}
+        aux_dependencies: dict = {}
         if isinstance(dependencies, str):
             for dependency in dependencies.upper().split(" "):
                 aux_dependencies[dependency] = {}
@@ -682,7 +682,12 @@ class AutosubmitConfig:
 
     @staticmethod
     def _normalize_files(files: str | list[str]) -> list[str]:
-        if type(files) is not list:
+        """Normalize files to a list of file names
+
+        :param files: list or string of files
+        :return: if files are written as str return a list of files
+        """
+        if type(files) is str:
             if "," in files:
                 files = files.split(",")
             elif " " in files:
@@ -793,9 +798,10 @@ class AutosubmitConfig:
         return self.load_custom_config(current_data, filenames_to_load)
 
     def parse_custom_conf_directive(self, custom_conf_directive: str | dict | None):
-        filenames_to_load = {}
-        filenames_to_load["PRE"] = []
-        filenames_to_load["POST"] = []
+        filenames_to_load: dict = {
+            "PRE": [],
+            "POST": [],
+        }
         if custom_conf_directive is not None:
             # Check if directive is a dictionary
             if type(custom_conf_directive) is not dict:
@@ -1275,7 +1281,9 @@ class AutosubmitConfig:
                 )
         return data
 
-    def check_mandatory_parameters(self, no_log=False):
+    def check_mandatory_parameters(self, no_log=False) -> None:
+        """Set of functions executed in order to validate each of the files or sections of an experiment
+        'conf', 'platforms', 'jobs', 'autosubmit' validating and ensuring its validity"""
         self.check_expdef_conf(no_log)
         self.check_platforms_conf(no_log)
         self.check_jobs_conf(no_log)
@@ -1283,14 +1291,14 @@ class AutosubmitConfig:
 
     def check_conf_files(
         self, running_time: bool = False, force_load: bool = True, no_log: bool = False
-    ) -> bool:
-        """Checks configuration files (autosubmit, experiment jobs and platforms), looking for invalid values, missing
-        required options. Print results in log
+    ) -> bool | None:
+        """Checks configuration files (autosubmit, experiment jobs and platforms), looking for invalid configurations.
+        Print results in log, if logging is on.
 
-        :param running_time: True if the function is called during the execution of the program
-        :param force_load: True if the function is called during the first load of the program
-        :param no_log: True if the function is called during describe
-        :return: True if everything is correct, False if it finds any error
+        :param running_time: True if called during the execution of the program
+        :param force_load: True if called during the first load of the program
+        :param no_log: True if is called during describe
+        :raise: AutosubmitCritical in case of failure during the validation of the files
         """
         if not no_log:
             Log.info("\nChecking configuration files...")
@@ -1314,7 +1322,7 @@ class AutosubmitConfig:
         self.check_mandatory_parameters(no_log=no_log)
         # End of checkers.
         self.validate_config(running_time)
-        # This Try/Except is in charge of  print all the info gathered by all the
+        # This Try/Except is in charge of print all the info gathered by all the
         # checkers and stop the program if any critical error is found.
         try:
             if not no_log:
@@ -1329,6 +1337,7 @@ class AutosubmitConfig:
                     Log.warning(e.message)
         except Exception:
             raise
+        return None
 
     def validate_wallclock(self) -> str:
         """Validate the wallclock time for each job against the platform's maximum wallclock time.
@@ -1387,8 +1396,8 @@ class AutosubmitConfig:
         :param running_time: Indicates if the validation is being performed during runtime.
         :raises AutosubmitCritical: If any validation error occurs during runtime.
         """
-        error_msg = [self._validate_experiment_conf(), self.validate_jobs_conf()]
-        error_msg = "\n".join([msg for msg in error_msg if msg])
+        message = [self._validate_experiment_conf(), self.validate_jobs_conf()]
+        error_msg = "\n".join([msg for msg in message if msg])
         if not error_msg:
             Log.result("Partial configuration validated correctly")
             return True
@@ -2089,7 +2098,7 @@ class AutosubmitConfig:
         # Only reload the data if there are changes or there is no data loaded yet.
         if force_load or self.needs_reload():
             # Load all the files starting from the $expid/conf folder
-            starter_conf = {}
+            starter_conf: dict = {}
             self.current_loaded_files = {}  # reset loaded files
             for filename in self.get_yaml_filenames_to_load(self.conf_folder_yaml):
                 starter_conf = self.unify_conf(
@@ -2101,7 +2110,7 @@ class AutosubmitConfig:
             self.deep_update(starter_conf, db_parameters)
             self.starter_conf = starter_conf
             # Same data without the minimal config ( if any ), need to be here due to current_loaded_files variable
-            non_minimal_conf = {}
+            non_minimal_conf: dict = {}
             non_minimal_files = {}
             for filename in self.get_yaml_filenames_to_load(
                 self.conf_folder_yaml, ignore_minimal=True
@@ -2174,12 +2183,12 @@ class AutosubmitConfig:
 
     def set_default_parameters(self) -> None:
         """Sets the default parameters for the experiment."""
-        self.default_parameters: dict = {
+        self.default_parameters = {
             "d": "%d%",
             "d-": "%d-%",
             "d_": "%d_%",
             "D": "%D%",
-            "D-": "%D-",
+            "D-": "%D-%",
             "D_": "%D_%",
             "y": "%y%",
             "y-": "%y-%",
@@ -2315,7 +2324,7 @@ class AutosubmitConfig:
 
     def detailed_deep_diff(
         self, current_data: dict, last_run_data: dict, level: int = 0
-    ) -> dict:
+    ) -> dict | None:
         """Returns a dictionary with for each key, the difference between the current configuration and the last_run_data
 
         :param current_data: dictionary with the current data
@@ -2710,7 +2719,7 @@ class AutosubmitConfig:
 
         :return: experiment's members
         """
-        member_list = []
+        member_list: list = []
         string = str(
             self.get_section(["EXPERIMENT", "MEMBERS"], "")
             if run_only is False
@@ -3156,7 +3165,7 @@ class AutosubmitConfig:
                 continue
 
             if section_data.get("SPLITS", None) == "auto":
-                splits = {}
+                splits: dict = {}
                 for date_str in datelist:
                     splits[date_str] = []
                     date = datetime.strptime(date_str, "%Y%m%d")
