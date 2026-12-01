@@ -36,7 +36,7 @@ _EXPID = 't000'
         "04:00:00",
         "2020:01:01 04:00:00",
         "2020-01-01 04:00:00",
-        datetime.now() + timedelta(seconds=5),  # noqa: DTZ005
+        datetime.now() + timedelta(seconds=5),
     ],
     ids=[
         "wrong format hours",
@@ -50,7 +50,7 @@ def test_handle_start_time(mocker, time):
     """Test the function handle_start_time inside autosubmit_helper.
 
     The clock is frozen so the test never depends on the wallclock."""
-    clock = {"now": datetime(2020, 1, 1, 3, 59, 0)}  # noqa: DTZ001
+    clock = {"now": datetime(2020, 1, 1, 3, 59, 0)}
 
     class FrozenDatetime(datetime):
         @classmethod
