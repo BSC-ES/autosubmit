@@ -19,6 +19,7 @@
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -29,26 +30,41 @@ _EXPID = 't000'
 
 
 @pytest.mark.parametrize(
-    'time',
+    "time",
     [
-        '04-00-00',
-        '04:00:00',
-        '2020:01:01 04:00:00',
-        '2020-01-01 04:00:00',
-        datetime.now() + timedelta(seconds=5),
+        "04-00-00",
+        "04:00:00",
+        "2020:01:01 04:00:00",
+        "2020-01-01 04:00:00",
+        datetime.now() + timedelta(seconds=5),  # noqa: DTZ005
     ],
     ids=[
-        'wrong format hours',
-        'right format hours',
-        'fulldate wrong format',
-        'fulldate right format',
-        'execute in 5 seconds'
-    ]
+        "wrong format hours",
+        "right format hours",
+        "fulldate wrong format",
+        "fulldate right format",
+        "execute in 5 seconds",
+    ],
 )
-def test_handle_start_time(time):
-    """Test the function handle_start_time inside autosubmit_helper."""
-    if not isinstance(time, str):
-        time = time.strftime("%Y-%m-%d %H:%M:%S")
+def test_handle_start_time(mocker, time):
+    """Test the function handle_start_time inside autosubmit_helper.
+
+    The clock is frozen so the test never depends on the wallclock."""
+    clock = {"now": datetime(2020, 1, 1, 3, 59, 0)}  # noqa: DTZ001
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            current = clock["now"]
+            clock["now"] = current + timedelta(seconds=1)
+            return current
+
+    mocker.patch(
+        "autosubmit.helpers.autosubmit_helper.datetime",
+        SimpleNamespace(datetime=FrozenDatetime),
+    )
+    mocker.patch("autosubmit.helpers.autosubmit_helper.sleep")
+
     assert helper.handle_start_time(time) is None
 
 
@@ -90,7 +106,6 @@ def test_get_allowed_members(
     else:
         with pytest.raises(result):
             helper.get_allowed_members(ids, as_config)
-
 
 
 @pytest.mark.parametrize(
