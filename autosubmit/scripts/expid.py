@@ -40,6 +40,7 @@ examples:
     # create a new experiment by copying an existing experiment.
     $ autosubmit expid -d "My experiment copy" -y a000
 """
+
 import sys
 from argparse import ArgumentParser
 
@@ -192,6 +193,8 @@ def main(opts: ExpidCommandOptions) -> int | bool | None:
             opts.testcase,
             opts.evaluation,
             opts.use_local_minimal,
+            opts.import_experiment,
+            opts.connection,
         )
         != ""
     )

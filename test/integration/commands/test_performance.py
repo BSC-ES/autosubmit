@@ -48,10 +48,6 @@ def prepare_setstatus_recovery(
     :param tmp_path: The temporary path for the experiment.
     :param job_names_to_recover: The list of job names to recover.
     :param slurm_server: The SLURM server container.
-    :type as_exp: Any
-    :type tmp_path: Path
-    :type job_names_to_recover: Any
-    :type slurm_server: Any
     """
     slurm_root = f"/tmp/scratch/group/root/{as_exp.expid}/"
     log_dir = Path(slurm_root) / f"LOG_{as_exp.expid}/"
