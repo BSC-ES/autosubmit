@@ -621,8 +621,8 @@ class AutosubmitConfig:
                 if token.endswith("?"):
                     raise AutosubmitCritical(
                         f"The '?' suffix in the dependencies of job '{job_name}' is no longer "
-                        "supported. Use an explicit STATUS list instead, for example "
-                        "STATUS: FINISHED when failures should be accepted.",
+                        "supported. Add the final statuses explicitly, for example "
+                        "STATUS: RUNNING,FINISHED.",
                         7014,
                     )
                 tokens.append(token)
@@ -640,9 +640,6 @@ class AutosubmitConfig:
         "STATUS",
         "ACCEPTED_STATUSES",
         "FROM_STEP",
-        "FAIL_OK",
-        "OPTIONAL",
-        "WEAK",
         "DATES_FROM",
         "MEMBERS_FROM",
         "CHUNKS_FROM",
@@ -660,8 +657,7 @@ class AutosubmitConfig:
 
         :param block: Dependency data, possibly with nested ``*_FROM`` filters.
         :param job_name: Name of the job the dependency belongs to, used in messages.
-        :raises AutosubmitCritical: If a status is not a valid start condition or a legacy
-            ``FAIL_OK``/``OPTIONAL``/``WEAK`` flag is enabled.
+        :raises AutosubmitCritical: If a status is not a valid start condition.
         """
         for key in list(block):
             if isinstance(key, str) and key.upper() in AutosubmitConfig._START_CONDITION_KEYS:
@@ -679,29 +675,6 @@ class AutosubmitConfig:
         )
         if statuses:
             block["ACCEPTED_STATUSES"] = ",".join(statuses)
-        for key in ("FAIL_OK", "OPTIONAL", "WEAK"):
-            if key not in block:
-                continue
-            value = block.pop(key)
-            if isinstance(value, str):
-                enabled = (
-                    as_bool(
-                        value,
-                        default=True,
-                        name=f"{key} in the dependencies of job '{job_name}'",
-                    )
-                    if value
-                    else False
-                )
-            else:
-                enabled = bool(value)
-            if enabled:
-                raise AutosubmitCritical(
-                    f"{key} is no longer supported in the dependencies of job '{job_name}'. "
-                    "Use an explicit STATUS list instead, for example STATUS: FINISHED when "
-                    "failures should be accepted.",
-                    7014,
-                )
         for value in block.values():
             if isinstance(value, dict):
                 AutosubmitConfig._normalize_start_condition_block(value, job_name)
@@ -722,9 +695,8 @@ class AutosubmitConfig:
         :param dependencies: The dependencies to normalize, either as a string or a dictionary.
         :param job_name: Name of the job the dependencies belong to, used in error messages.
         :return: A dictionary with normalized dependencies.
-        :raises AutosubmitCritical: If a ``STATUS`` is not a valid start condition, if a
-            dependency name contains a ``?``, or if a legacy ``FAIL_OK``/``OPTIONAL``/``WEAK``
-            flag is enabled.
+        :raises AutosubmitCritical: If a ``STATUS`` is not a valid start condition, or if a
+            dependency name contains a ``?``.
         """
         aux_dependencies: dict[str, Any] = {}
         if isinstance(dependencies, str):
@@ -742,8 +714,8 @@ class AutosubmitConfig:
             if "?" in dependency:
                 raise AutosubmitCritical(
                     f"The '?' suffix in dependency '{dependency}' of job '{job_name}' is no longer "
-                    "supported. Use an explicit STATUS list instead, for example STATUS: FINISHED "
-                    "when failures should be accepted.",
+                    "supported. Declare the dependency without the suffix and use "
+                    "STATUS: FINISHED when any final status is acceptable.",
                     7014,
                 )
 

@@ -59,7 +59,7 @@ several bug fixes and enhancements to improve the overall user experience.
 - Ensure Autosubmit deletes PostgreSQL database schemas when deleting an experiment #3383
 - Fix the `experiment_run` lifecycle so only `run` opens a run: `create` marks it as pending and later runs continue it. This stops historical `structure_data` edges from being duplicated across run ids #3178.
 - Vertical wrappers now always wrap a single dependent lineage with one job per level, following static dependencies across dates, members, chunks and splits. Independent jobs no longer share a package #3106
-- Fixed `updated_list_<EXPID>.txt` skipping status changes for jobs that were not loaded in memory #3275
+- Fixed `updated_list_<EXPID>.txt` skipping status changes for jobs that were not loaded in memory #3262
 
 **New Features:**
 

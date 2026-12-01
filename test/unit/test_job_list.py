@@ -25,7 +25,7 @@ import pytest
 from sqlalchemy import create_engine
 
 from autosubmit.config.yamlparser import YAMLParserFactory
-from autosubmit.database.models.tables import ExperimentStructureTable
+from autosubmit.database.models.tables import ExperimentStructureTable, JobsTable
 from autosubmit.job.job import Job
 from autosubmit.job.job_common import DEFAULT_START_CONDITION, Status, is_edge_satisfied
 from autosubmit.job.job_dict import DicJobs
@@ -380,6 +380,20 @@ def test_find_and_delete_redundant_relations(setup_job_list):
     # job3 -> job2
     # job2 -> job1
     assert len(job_list.graph.edges) == 2
+
+
+def test_add_edge_and_parent_normalizes_null_from_step(setup_job_list):
+    """A NULL from_step loaded from the database becomes zero in the graph."""
+    _jobs, _edges, job_list = setup_job_list
+    job_list._add_edge_and_parent({
+        "e_from": "job1",
+        "e_to": "job3",
+        "from_step": None,
+        "accepted_statuses": DEFAULT_START_CONDITION,
+        "is_satisfied": False,
+    })
+
+    assert job_list.graph.edges["job1", "job3"]["from_step"] == 0
 
 
 def test_normalize_to_filters(setup_job_list):
@@ -1175,6 +1189,23 @@ def test_resolve_update_job(as_conf, mocker, memory_job, db_node, lookup_name,
         assert job is not None
         assert job.name == expected_name
         assert job.status == Status.COMPLETED
+
+
+def test_resolve_update_job_falls_back_to_case_insensitive(as_conf):
+    """A database-only job resolves when the update file uses a different case."""
+    job_list = JobList("a000", as_conf, YAMLParserFactory())
+    job_list.dbmanager.create_table(JobsTable.name)
+    job_list.dbmanager.upsert_many(
+        JobsTable.name,
+        [{"name": "a000_20000101_fc0_SIM", "status": "COMPLETED", "fail_count": 0}],
+        ["name"],
+    )
+
+    job, from_db = job_list._resolve_update_job("a000_20000101_FC0_SIM", {})
+
+    assert from_db is True
+    assert job is not None
+    assert job.name == "a000_20000101_fc0_SIM"
 
 
 def test_persist_unloaded_job_changes_splits_reset_and_edge_updates(as_conf, mocker):

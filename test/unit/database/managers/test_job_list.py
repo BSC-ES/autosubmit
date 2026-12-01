@@ -35,6 +35,21 @@ def test_jobs_db_manager_records_schema_version(tmp_path):
         assert version == JobsDbManager.SCHEMA_VERSION
 
 
+def test_load_job_by_name_case_insensitive(tmp_path):
+    """A database job resolves even when the looked up name differs in case."""
+    with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
+        mgr = JobsDbManager(schema="test_schema_job_name_case")
+        mgr.create_table(JobsTable.name)
+        mgr.upsert_many(JobsTable.name, [
+            {"name": "a000_20000101_fc0_SIM", "status": "COMPLETED", "fail_count": 0},
+        ], ["name"])
+
+        loaded = mgr.load_job_by_name_case_insensitive("a000_20000101_FC0_SIM")
+
+        assert loaded is not None
+        assert loaded["name"] == "a000_20000101_fc0_SIM"
+
+
 def test_save_job_log_includes_updated_stats(tmp_path):
     """save_job_log persists and loads updated_stats correctly."""
     with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
@@ -226,6 +241,69 @@ def test_select_children_jobs_honours_start_conditions(
         ]
 
         assert ("child" in names) is expect_child
+
+
+def test_select_children_jobs_prefers_in_memory_zero_step(tmp_path):
+    """A zero checkpoint step in memory must not fall back to the database value."""
+    with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
+        mgr = JobsDbManager(schema="test_schema_children_zero_step")
+        mgr.create_table(JobsTable.name)
+        mgr.create_table(ExperimentStructureTable.name)
+        jobs_table = mgr.table_registry.get(JobsTable.name)
+        mgr.upsert_many(jobs_table.name, [
+            {"name": "parent", "status": "RUNNING", "current_checkpoint_step": 3, "fail_count": 0},
+            {"name": "child", "status": "WAITING", "current_checkpoint_step": 0, "fail_count": 0},
+        ], ["name"])
+        structure = mgr.table_registry.get(ExperimentStructureTable.name)
+        mgr.insert_many(structure.name, [{
+            "e_from": "parent",
+            "e_to": "child",
+            "accepted_statuses": "RUNNING",
+            "from_step": 3,
+            "is_satisfied": False,
+        }])
+
+        result = mgr.select_children_jobs([
+            {"name": "parent", "status": "RUNNING", "current_checkpoint_step": 0},
+        ])
+        names = [
+            job["name"] if isinstance(job, dict) else dict(job)["name"]
+            for job in result
+        ]
+
+        assert "child" not in names
+
+
+def test_select_children_jobs_does_not_duplicate_loaded_child(tmp_path):
+    """A child already in memory is not selected again from the database."""
+    with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
+        mgr = JobsDbManager(schema="test_schema_children_memory")
+        mgr.create_table(JobsTable.name)
+        mgr.create_table(ExperimentStructureTable.name)
+        jobs_table = mgr.table_registry.get(JobsTable.name)
+        mgr.upsert_many(jobs_table.name, [
+            {"name": "parent", "status": "COMPLETED", "fail_count": 0},
+            {"name": "child", "status": "WAITING", "fail_count": 0},
+        ], ["name"])
+        structure = mgr.table_registry.get(ExperimentStructureTable.name)
+        mgr.insert_many(structure.name, [{
+            "e_from": "parent",
+            "e_to": "child",
+            "accepted_statuses": "COMPLETED",
+            "from_step": 0,
+            "is_satisfied": False,
+        }])
+
+        result = mgr.select_children_jobs([
+            {"name": "parent", "status": "COMPLETED"},
+            {"name": "child", "status": "WAITING"},
+        ])
+        names = [
+            job["name"] if isinstance(job, dict) else dict(job)["name"]
+            for job in result
+        ]
+
+        assert names.count("child") == 1
 
 
 def _edge_flags(mgr, structure) -> dict:

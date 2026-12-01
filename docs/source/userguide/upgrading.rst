@@ -57,8 +57,12 @@ already ran with a pre-release 4.2 build, recreate its databases before regenera
   (under ``[historicdb] path``).
 - PostgreSQL: drop and recreate the experiment schema.
 
-or/and run ``autosubmit create <EXPID> -f``. Experiments created with 4.1 have no such
+or run ``autosubmit create <EXPID> -f``. Experiments created with 4.1 have no such
 databases.
+
+Configuration files created for a pre-release 4.2 build can contain keys that the final 4.2
+does not read (``FAIL_OK``, ``OPTIONAL``, ``WEAK`` and ``MIN_TRIGGER_STATUS``). Remove them
+from ``conf/*.yml`` before running ``autosubmit create``.
 
 Start conditions
 ----------------
@@ -100,16 +104,8 @@ accept. ``SUCCEEDED`` expands to ``COMPLETED`` and ``SKIPPED``, and ``FINISHED``
     * - ``DEPENDENCIES: JOB?``
       - Removed. Use ``DEPENDENCIES: JOB`` with ``STATUS: FINISHED``.
     * - ``STATUS: X?``
-      - Removed. Use ``STATUS: FINISHED`` when any outcome is acceptable, or an explicit list such
-        as ``RUNNING,SUCCEEDED`` for intermediate statuses.
-    * - ``FAIL_OK: true``, ``OPTIONAL: true``
-      - Removed. Use an explicit ``STATUS`` list, or ``FINISHED`` when any outcome is acceptable.
-        Enabled flags raise ``AutosubmitCritical``.
-    * - ``FAIL_OK: false``, ``OPTIONAL: false``
-      - No behavioural change. They are removed during configuration normalization.
-    * - ``WEAK: true`` (pre-release 4.2)
-      - Removed. Use ``STATUS: FINISHED`` when any outcome is acceptable. An enabled flag raises
-        ``AutosubmitCritical``, and a disabled one is removed during configuration normalization.
+      - Removed. Add the final statuses to the original one. ``STATUS: RUNNING?`` becomes
+        ``STATUS: RUNNING,FINISHED``, and a final-only trigger uses ``STATUS: FINISHED``.
 
 If ``autosubmit create`` raises ``Invalid STATUS``, the message lists the accepted values. Fix the
 configuration and run ``autosubmit create <EXPID> -f`` again.

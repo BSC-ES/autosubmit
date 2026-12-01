@@ -394,7 +394,7 @@ class JobList:
         edge = {
             'e_from': edge['e_from'],
             'e_to': edge['e_to'],
-            'from_step': edge.get('from_step', "0"),
+            'from_step': int(edge.get('from_step') or 0),
             'accepted_statuses': edge.get('accepted_statuses', DEFAULT_START_CONDITION),
             'is_satisfied': edge.get('is_satisfied', False),
         }
@@ -3056,7 +3056,7 @@ class JobList:
             return False
         job_status_pairs, unloaded_job_status_pairs = self._collect_update_changes(lines)
         if job_status_pairs:
-            change_jobs_status(job_status_pairs)
+            change_jobs_status(job_status_pairs, persist=store_change)
             if store_change:
                 for job, _ in job_status_pairs:
                     if job.status not in (Status.COMPLETED, Status.FAILED, Status.SKIPPED):
@@ -3108,8 +3108,10 @@ class JobList:
         if job:
             return job, False
         # The job may not be loaded (e.g. it finished in a previous run or iteration).
-        # The update file carries the stored job name, so resolve it as written.
+        # Prefer the stored name, then fall back to a case-insensitive match.
         node = self.dbmanager.load_job_by_name(job_name)
+        if not node:
+            node = self.dbmanager.load_job_by_name_case_insensitive(job_name)
         if not node:
             return None, False
         return Job(loaded_data=node), True
@@ -3371,7 +3373,7 @@ class JobList:
                 job.updated_stats = 0
                 job.log_recovery_call_count = 0
                 job.wrapper_type = None
-                job.begin_new_attempt()
+                job.begin_new_attempt(persist=persist)
                 if persist:
                     self.reset_outgoing_edges_satisfied(job.name)
                 Log.info(f"Job {job.name} was marked as COMPLETED but has WAITING parents. Resetting to WAITING.")
@@ -3494,7 +3496,7 @@ class JobList:
                     job.status = Status.WAITING
                     save = True
                     Log.debug(f"Resetting job: {job.name} status to: WAITING for parents completion...")
-                job.begin_new_attempt()
+                job.begin_new_attempt(persist=persist)
                 if persist:
                     self.reset_outgoing_edges_satisfied(job.name)
             else:
@@ -3520,7 +3522,7 @@ class JobList:
                             if parent.status != Status.COMPLETED:
                                 job.status = Status.WAITING
                                 save = True
-                                job.begin_new_attempt()
+                                job.begin_new_attempt(persist=persist)
                                 if persist:
                                     self.reset_outgoing_edges_satisfied(job.name)
                                 Log.debug(
@@ -3529,7 +3531,7 @@ class JobList:
                     else:
                         job.status = Status.WAITING
                         save = True
-                        job.begin_new_attempt()
+                        job.begin_new_attempt(persist=persist)
                         if persist:
                             self.reset_outgoing_edges_satisfied(job.name)
                         Log.debug(f"Resetting sync job: {job.name} status to: WAITING for parents completion...")

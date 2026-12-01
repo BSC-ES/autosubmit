@@ -149,6 +149,25 @@ class JobsDbManager(DbManager):
         job = self.select_job_by_name(job_name)
         return dict(job) if job else None
 
+    def load_job_by_name_case_insensitive(self, job_name: str) -> dict[str, Any] | None:
+        """Load a job by name, matching case-insensitively.
+
+        This is the fallback used when an exact name lookup fails, for example when the
+        ``updated_list`` file writes a name with a different case.
+
+        :param job_name: Name of the job to load.
+        :return: Dictionary containing the job information, or ``None`` if not found.
+        """
+        table: Table = self.table_registry.get(JobsTable.name)
+        self.create_table(table.name)
+        with self._get_engine(table.name).connect() as conn:
+            row = conn.execute(
+                select(table).where(func.lower(table.c.name) == job_name.lower()).limit(1)
+            ).fetchone()
+        if row is None:
+            return None
+        return dict(zip(table.c.keys(), row))
+
     def get_job_list_size(self) -> tuple[int, int, int]:
         """Return the total, completed and failed job counts."""
         table: Table = self.table_registry.get(JobsTable.name)
@@ -384,7 +403,10 @@ class JobsDbManager(DbManager):
         self.create_table(experiment_structure_table.name)
         children_names = set()
         job_list_tmp = [dict(job) for job in job_list]
-        names_in_memory = {job['name'] for job in job_list_tmp}
+        by_name = {job['name']: job for job in job_list_tmp}
+        # TODO(performance): this issues one SELECT per in-memory job to collect its
+        # children. Batch it with ``e_from IN (...)`` and chunk both this query and the
+        # ``e_to IN (...)`` query below with the dialect batch size in a follow-up PR.
         for job in job_list_tmp:
             child_rows = [dict(child) for child in
                           self.select_where_with_columns(experiment_structure_table, {'e_from': job['name']})]
@@ -421,14 +443,12 @@ class JobsDbManager(DbManager):
                     for e in edges:
                         parent_status = e.parent_status
                         parent_checkpoint_step = e.parent_checkpoint_step or 0
-                        if e.e_from in names_in_memory:
-                            p_job = next((j for j in job_list_tmp if j['name'] == e.e_from), None)
-                            if p_job:
-                                parent_status = p_job.get('status', parent_status)
-                                parent_checkpoint_step = (
-                                    p_job.get('current_checkpoint_step', parent_checkpoint_step)
-                                    or parent_checkpoint_step
-                                )
+                        p_job = by_name.get(e.e_from)
+                        if p_job is not None:
+                            parent_status = p_job.get('status', parent_status)
+                            in_memory_step = p_job.get('current_checkpoint_step')
+                            if in_memory_step is not None:
+                                parent_checkpoint_step = in_memory_step
                         if not is_edge_satisfied(
                             parent_status=parent_status,
                             accepted_statuses=e.accepted_statuses or DEFAULT_START_CONDITION,
@@ -443,7 +463,7 @@ class JobsDbManager(DbManager):
                 children_names = keep
 
         for child_name in children_names:
-            if not any(child_name == job.get("child_name") for job in job_list_tmp):
+            if child_name not in by_name:
                 where = {'name': child_name}
                 if members is not None:
                     from sqlalchemy import and_
