@@ -340,7 +340,7 @@ def change_status(
                 continue
         job_status_pairs.append((job, final_status))
 
-    performed_changes = change_jobs_status(job_status_pairs, cancel_active=save)
+    performed_changes = change_jobs_status(job_status_pairs, cancel_active=save, persist=save)
     for job_name in performed_changes:
         Log.info(f"CHANGED: job: {job_name} status to: {final}")
         Log.status(f"CHANGED: job: {job_name} status to: {final}")

@@ -1130,7 +1130,7 @@ def recover(
                 job.updated_stats = 0
                 job.log_recovery_call_count = 0
                 job.wrapper_type = None
-                job.begin_new_attempt()
+                job.begin_new_attempt(persist=save)
                 if save:
                     job_list.reset_outgoing_edges_satisfied(job.name)
                 Log.info(f"CHANGED job '{job.name}' status to WAITING")

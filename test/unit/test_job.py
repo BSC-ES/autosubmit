@@ -722,6 +722,31 @@ def test_begin_new_attempt_removes_previous_checkpoints():
     ]
 
 
+@pytest.mark.parametrize("persist", [True, False], ids=["persist", "dry-run"])
+def test_apply_status_checkpoint_removal_depends_on_persist(persist):
+    """A dry run does not remove the previous attempt checkpoint files."""
+    job = Job("parent", 1, Status.FAILED, 0)
+    job.checkpoint_attempt = 1
+    job.current_checkpoint_step = 2
+    job.max_checkpoint_step = 2
+    platform = MagicMock()
+    platform.connected = True
+    platform.serial_platform = platform
+    job.platform = platform
+
+    job.apply_status(Status.READY, persist=persist)
+
+    assert job.checkpoint_attempt == 2
+    assert job.current_checkpoint_step == 0
+    if persist:
+        assert platform.remove_checkpoint_file.call_args_list == [
+            call("parent_CHECKPOINT_1_1", warn_missing=False),
+            call("parent_CHECKPOINT_1_2", warn_missing=False),
+        ]
+    else:
+        platform.remove_checkpoint_file.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "new_status",
     [Status.COMPLETED, Status.FAILED, Status.SKIPPED, Status.QUEUING],

@@ -2429,16 +2429,21 @@ class Job:
         self.updated_log = 0
         self.updated_stats = 0
 
-    def begin_new_attempt(self) -> None:
+    def begin_new_attempt(self, persist: bool = True) -> None:
         """Reset the per-attempt checkpoint state for a new run.
 
         The checkpoint files of the previous attempt are removed when the platform is
-        reachable, so a retry or rerun does not leave stale checkpoints behind.
+        reachable and the change is persisted, so a retry or rerun does not leave stale
+        checkpoints behind.
+
+        :param persist: Whether the change will be persisted. A dry run skips the remote
+            checkpoint cleanup.
         """
         previous_attempt = int(self.checkpoint_attempt or 0)
         self.current_checkpoint_step = 0
         self.checkpoint_attempt = previous_attempt + 1
-        self._remove_checkpoint_files(previous_attempt)
+        if persist:
+            self._remove_checkpoint_files(previous_attempt)
 
     def _remove_checkpoint_files(self, attempt: int) -> None:
         """Remove the checkpoint files of a previous attempt.
@@ -2459,7 +2464,7 @@ class Job:
                     f"Could not remove checkpoint {self.name} attempt {attempt} step {step}: {error}"
                 )
 
-    def apply_status(self, status: int) -> None:
+    def apply_status(self, status: int, persist: bool = True) -> None:
         """Apply a new status, resetting the per-attempt state when the job will run again.
 
         Statuses in :attr:`Status.RE_RUNNABLE` (e.g. WAITING, READY) mean the job will be
@@ -2467,6 +2472,8 @@ class Job:
         reset to guarantee the new run starts clean (and its logs are recovered).
 
         :param status: Numeric status value from :class:`Status`.
+        :param persist: Whether the change will be persisted. A dry run skips the remote
+            checkpoint cleanup.
         """
         self.prev_status = self.status
         self.status = status
@@ -2476,7 +2483,7 @@ class Job:
             self.log_recovery_call_count = 0
             self.wrapper_type = None
             self.id = None
-            self.begin_new_attempt()
+            self.begin_new_attempt(persist=persist)
 
     @staticmethod
     def update_placeholders(as_conf: 'AutosubmitConfig', parameters: dict, replace_by_empty=False) -> dict:
