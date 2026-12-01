@@ -624,7 +624,7 @@ class JobsDbManager(DbManager):
         return result.rowcount > 0
 
     def reset_all_edges_satisfied(self) -> None:
-        """Mark every edge in the experiment structure as not satisfied."""
+        """Mark every satisfied edge in the experiment structure as not satisfied."""
         structure_table: Table = self.table_registry.get(ExperimentStructureTable.name)
         self.create_table(structure_table.name)
 
