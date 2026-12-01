@@ -500,7 +500,11 @@ class SubJobManager:
         return self.subjobfixes
 
 
-def change_jobs_status(job_status_pairs: list[tuple["Job", int]], cancel_active: bool = True) -> dict[str, str]:
+def change_jobs_status(
+    job_status_pairs: list[tuple["Job", int]],
+    cancel_active: bool = True,
+    persist: bool = True,
+) -> dict[str, str]:
     """Apply new statuses to a set of jobs, cancelling active ones (batched per platform) first.
 
     Used by both the ``updated_list_<EXPID>.txt`` mechanism (``JobList.update_from_file``) and the
@@ -512,6 +516,8 @@ def change_jobs_status(job_status_pairs: list[tuple["Job", int]], cancel_active:
 
     :param job_status_pairs: Iterable of ``(job, new_status)`` pairs to change.
     :param cancel_active: Whether to cancel jobs whose current status is ACTIVE.
+    :param persist: Whether the changes will be persisted. A dry run skips the remote
+        checkpoint cleanup.
     :return: Mapping of ``job.name -> "OLD -> NEW"`` for every applied change.
     """
     performed_changes: dict[str, str] = {}
@@ -531,7 +537,7 @@ def change_jobs_status(job_status_pairs: list[tuple["Job", int]], cancel_active:
                 platforms_by_name[platform.name] = platform
             else:
                 Log.warning(f"Skipping cancellation of job [{job.name}] with invalid ID: {job.id}")
-        job.apply_status(new_status)
+        job.apply_status(new_status, persist=persist)
         performed_changes[job.name] = f"{old_status} -> {Status.VALUE_TO_KEY.get(new_status, 'UNKNOWN')}"
     for platform_name, job_ids in jobs_to_cancel.items():
         try:

@@ -35,6 +35,21 @@ def test_jobs_db_manager_records_schema_version(tmp_path):
         assert version == JobsDbManager.SCHEMA_VERSION
 
 
+def test_load_job_by_name_case_insensitive(tmp_path):
+    """A database job resolves even when the looked up name differs in case."""
+    with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
+        mgr = JobsDbManager(schema="test_schema_job_name_case")
+        mgr.create_table(JobsTable.name)
+        mgr.upsert_many(JobsTable.name, [
+            {"name": "a000_20000101_fc0_SIM", "status": "COMPLETED", "fail_count": 0},
+        ], ["name"])
+
+        loaded = mgr.load_job_by_name_case_insensitive("a000_20000101_FC0_SIM")
+
+        assert loaded is not None
+        assert loaded["name"] == "a000_20000101_fc0_SIM"
+
+
 def test_save_job_log_includes_updated_stats(tmp_path):
     """save_job_log persists and loads updated_stats correctly."""
     with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
@@ -185,6 +200,180 @@ def test_select_job_names_by_sections(tmp_path):
         assert mgr.select_job_names_by_sections(["SEC1"], status_filter="READY") == {"job2"}
 
         assert mgr.select_job_names_by_sections(["SEC1", "SEC2"]) == {"job1", "job2", "job3"}
+
+
+@pytest.mark.parametrize(
+    "accepted_statuses,expect_child",
+    [
+        ("RUNNING", False),
+        ("RUNNING,SUCCEEDED", True),
+        ("COMPLETED", True),
+        ("SKIPPED", False),
+    ],
+    ids=["strict_running", "relaxed_running", "strict_completed", "strict_skipped"],
+)
+def test_select_children_jobs_honours_start_conditions(
+    tmp_path, accepted_statuses, expect_child
+):
+    """select_children_jobs uses the exact start condition of the edge."""
+    with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
+        mgr = JobsDbManager(schema="test_schema_children")
+        mgr.create_table(JobsTable.name)
+        mgr.create_table(ExperimentStructureTable.name)
+        jobs_table = mgr.table_registry.get(JobsTable.name)
+        mgr.upsert_many(jobs_table.name, [
+            {"name": "parent", "status": "COMPLETED", "fail_count": 0},
+            {"name": "child", "status": "WAITING", "fail_count": 0},
+        ], ["name"])
+        structure = mgr.table_registry.get(ExperimentStructureTable.name)
+        mgr.insert_many(structure.name, [{
+            "e_from": "parent",
+            "e_to": "child",
+            "accepted_statuses": accepted_statuses,
+            "from_step": 0,
+            "is_satisfied": False,
+        }])
+
+        result = mgr.select_children_jobs([{"name": "parent", "status": "COMPLETED"}])
+        names = [
+            job["name"] if isinstance(job, dict) else dict(job)["name"]
+            for job in result
+        ]
+
+        assert ("child" in names) is expect_child
+
+
+def test_select_children_jobs_prefers_in_memory_zero_step(tmp_path):
+    """A zero checkpoint step in memory must not fall back to the database value."""
+    with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
+        mgr = JobsDbManager(schema="test_schema_children_zero_step")
+        mgr.create_table(JobsTable.name)
+        mgr.create_table(ExperimentStructureTable.name)
+        jobs_table = mgr.table_registry.get(JobsTable.name)
+        mgr.upsert_many(jobs_table.name, [
+            {"name": "parent", "status": "RUNNING", "current_checkpoint_step": 3, "fail_count": 0},
+            {"name": "child", "status": "WAITING", "current_checkpoint_step": 0, "fail_count": 0},
+        ], ["name"])
+        structure = mgr.table_registry.get(ExperimentStructureTable.name)
+        mgr.insert_many(structure.name, [{
+            "e_from": "parent",
+            "e_to": "child",
+            "accepted_statuses": "RUNNING",
+            "from_step": 3,
+            "is_satisfied": False,
+        }])
+
+        result = mgr.select_children_jobs([
+            {"name": "parent", "status": "RUNNING", "current_checkpoint_step": 0},
+        ])
+        names = [
+            job["name"] if isinstance(job, dict) else dict(job)["name"]
+            for job in result
+        ]
+
+        assert "child" not in names
+
+
+def test_select_children_jobs_does_not_duplicate_loaded_child(tmp_path):
+    """A child already in memory is not selected again from the database."""
+    with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
+        mgr = JobsDbManager(schema="test_schema_children_memory")
+        mgr.create_table(JobsTable.name)
+        mgr.create_table(ExperimentStructureTable.name)
+        jobs_table = mgr.table_registry.get(JobsTable.name)
+        mgr.upsert_many(jobs_table.name, [
+            {"name": "parent", "status": "COMPLETED", "fail_count": 0},
+            {"name": "child", "status": "WAITING", "fail_count": 0},
+        ], ["name"])
+        structure = mgr.table_registry.get(ExperimentStructureTable.name)
+        mgr.insert_many(structure.name, [{
+            "e_from": "parent",
+            "e_to": "child",
+            "accepted_statuses": "COMPLETED",
+            "from_step": 0,
+            "is_satisfied": False,
+        }])
+
+        result = mgr.select_children_jobs([
+            {"name": "parent", "status": "COMPLETED"},
+            {"name": "child", "status": "WAITING"},
+        ])
+        names = [
+            job["name"] if isinstance(job, dict) else dict(job)["name"]
+            for job in result
+        ]
+
+        assert names.count("child") == 1
+
+
+def _edge_flags(mgr, structure) -> dict:
+    """Return the ``is_satisfied`` flag per outgoing edge of the test parent."""
+    return {
+        dict(row)["e_to"]: dict(row)["is_satisfied"]
+        for row in mgr.select_where_with_columns(structure, {"e_from": "parent"})
+    }
+
+
+def test_outgoing_edges_satisfied_lifecycle():
+    """update writes both directions and reset clears the stored satisfaction flags."""
+    mgr = JobsDbManager(schema="test_schema_edges_lifecycle")
+    mgr.create_table(ExperimentStructureTable.name)
+    structure = mgr.table_registry.get(ExperimentStructureTable.name)
+    mgr.insert_many(structure.name, [
+        {"e_from": "parent", "e_to": "child1", "accepted_statuses": "FAILED",
+         "from_step": 0, "is_satisfied": False},
+        {"e_from": "parent", "e_to": "child2", "accepted_statuses": "COMPLETED",
+         "from_step": 0, "is_satisfied": False},
+    ])
+
+    assert mgr.update_outgoing_edges_satisfied("parent", "FAILED", 0) is True
+    assert _edge_flags(mgr, structure) == {"child1": True, "child2": False}
+
+    assert mgr.update_outgoing_edges_satisfied("parent", "COMPLETED", 0) is True
+    assert _edge_flags(mgr, structure) == {"child1": False, "child2": True}
+
+    assert mgr.reset_outgoing_edges_satisfied("parent") is True
+    assert _edge_flags(mgr, structure) == {"child1": False, "child2": False}
+    assert mgr.reset_outgoing_edges_satisfied("parent") is False
+
+def test_update_outgoing_edges_uses_parent_checkpoint_step():
+    """One parent counter satisfies each outgoing edge with its own from_step."""
+    mgr = JobsDbManager(schema="test_schema_edges_steps")
+    mgr.create_table(ExperimentStructureTable.name)
+    structure = mgr.table_registry.get(ExperimentStructureTable.name)
+    mgr.insert_many(structure.name, [
+        {"e_from": "parent", "e_to": "child1", "accepted_statuses": "RUNNING",
+         "from_step": 1, "is_satisfied": False},
+        {"e_from": "parent", "e_to": "child2", "accepted_statuses": "RUNNING",
+         "from_step": 3, "is_satisfied": False},
+    ])
+
+    assert mgr.update_outgoing_edges_satisfied("parent", "RUNNING", 2) is True
+
+    assert _edge_flags(mgr, structure) == {"child1": True, "child2": False}
+
+
+def test_update_outgoing_edges_satisfied_batch():
+    """The batch reconciles many parents with their own status and checkpoint step."""
+    mgr = JobsDbManager(schema="test_schema_edges_batch")
+    mgr.create_table(ExperimentStructureTable.name)
+    structure = mgr.table_registry.get(ExperimentStructureTable.name)
+    mgr.insert_many(structure.name, [
+        {"e_from": "p1", "e_to": "c1", "accepted_statuses": "COMPLETED",
+         "from_step": 0, "is_satisfied": False},
+        {"e_from": "p2", "e_to": "c2", "accepted_statuses": "RUNNING",
+         "from_step": 2, "is_satisfied": True},
+        {"e_from": "p2", "e_to": "c3", "accepted_statuses": "RUNNING",
+         "from_step": 3, "is_satisfied": False},
+    ])
+
+    mgr.update_outgoing_edges_satisfied_batch([("p1", "COMPLETED", 0), ("p2", "RUNNING", 2)])
+
+    flags = {
+        (row["e_from"], row["e_to"]): row["is_satisfied"]
+        for row in (dict(raw) for raw in mgr.select_all_with_columns(structure.name))
+    }
+    assert flags == {("p1", "c1"): True, ("p2", "c2"): True, ("p2", "c3"): False}
 
 
 def test_remaining_blocked_by_package(tmp_path):

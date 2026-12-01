@@ -34,7 +34,11 @@ from autosubmit.job.job_common import Status
 from autosubmit.log.log import AutosubmitCritical, Log
 from autosubmit.platforms.locplatform import LocalPlatform
 from autosubmit.platforms.manage import restore_platforms
-from autosubmit.platforms.platform import CopyQueue, recover_platform_job_logs_wrapper
+from autosubmit.platforms.platform import (
+    CopyQueue,
+    Platform,
+    recover_platform_job_logs_wrapper,
+)
 from test.unit.test_job import FakeBasicConfig, TestJob
 
 _EXPID = 't000'
@@ -599,4 +603,24 @@ def test_recover_job_log_stops_when_queue_turns_empty(mocker):
     platform.recover_job_log(mocker.MagicMock())
 
     recovery_queue.get.assert_called_once()
+
+
+def test_remove_checkpoint_file_deletes_without_existence_check(local_platform, mocker):
+    """remove_checkpoint_file deletes directly and skips the existence check."""
+    delete_file = mocker.patch.object(local_platform, "delete_file", return_value=False)
+    check_file_exists = mocker.patch.object(local_platform, "check_file_exists")
+
+    removed = local_platform.remove_checkpoint_file("job_CHECKPOINT_0_1", warn_missing=False)
+
+    assert removed is False
+    delete_file.assert_called_once_with("job_CHECKPOINT_0_1")
+    check_file_exists.assert_not_called()
+
+
+def test_base_check_file_exists_raises():
+    """Platform subclasses must implement check_file_exists."""
+    platform = Platform("a000", "base", {"LOCAL_ROOT_DIR": "/tmp"})
+
+    with pytest.raises(NotImplementedError):
+        platform.check_file_exists("file")
 

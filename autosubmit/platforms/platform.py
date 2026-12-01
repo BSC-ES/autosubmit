@@ -663,24 +663,6 @@ class Platform(ABC):
         """
         raise NotImplementedError  # pragma: no cover
 
-    def get_checkpoint_files(self, job: 'Job'):
-        """Get all the checkpoint files of a job.
-
-        :param job: Get the checkpoint files
-        """
-        if not job.current_checkpoint_step:
-            job.current_checkpoint_step = 0
-        if not job.max_checkpoint_step:
-            job.max_checkpoint_step = 0
-        if job.current_checkpoint_step < job.max_checkpoint_step:
-            remote_checkpoint_path = f'{self.files_path}/CHECKPOINT_'
-            self.get_file(f'{remote_checkpoint_path}{str(job.current_checkpoint_step)}', False, ignore_log=True)
-            while self.check_file_exists(
-                    f'{remote_checkpoint_path}{str(job.current_checkpoint_step)}') and job.current_checkpoint_step < job.max_checkpoint_step:
-                self.remove_checkpoint_file(f'{remote_checkpoint_path}{str(job.current_checkpoint_step)}')
-                job.current_checkpoint_step += 1
-                self.get_file(f'{remote_checkpoint_path}{str(job.current_checkpoint_step)}', False, ignore_log=True)
-
     def remove_stat_file(self, job: 'Job') -> bool:
         """Removes STAT files from remote.
 
@@ -709,17 +691,36 @@ class Platform(ABC):
             return True
         return False
 
-    def remove_checkpoint_file(self, filename):
-        """Removes *CHECKPOINT* files from remote.
+    def remove_checkpoint_file(self, filename: str, warn_missing: bool = True) -> bool:
+        """Remove a checkpoint file from the platform.
 
-        :param filename: file name to delete.
-        :return: True if successful, False otherwise
+        The file is deleted directly. Concrete platforms return ``False`` from
+        :meth:`delete_file` when the file is missing, so a previous existence
+        check only adds a remote round trip.
+
+        :param filename: Name of the checkpoint file.
+        :param warn_missing: Whether to log a warning when the file is missing.
+        :return: True if the file was removed, False otherwise.
         """
-        if self.check_file_exists(filename):
-            self.delete_file(filename)
+        removed = self.delete_file(filename)
+        if not removed and warn_missing:
+            Log.warning(f"Checkpoint file {filename} could not be removed")
+        return removed
 
-    def check_file_exists(self, src, wrapper_failed=False, sleeptime=5, max_retries=3):
-        return True
+    def check_file_exists(self, src, wrapper_failed=False, sleeptime=5, max_retries=3, warn_missing=True):
+        """Check whether a file exists on the platform.
+
+        Concrete platforms must provide the remote implementation.
+
+        :param src: Name of the file to check.
+        :param wrapper_failed: Whether the wrapper has failed.
+        :param sleeptime: Seconds to sleep between retries.
+        :param max_retries: Maximum number of retries.
+        :param warn_missing: Whether to log a warning when the file is missing.
+        :return: True if the file exists, False otherwise.
+        :raise NotImplementedError: If the platform does not implement the check.
+        """
+        raise NotImplementedError  # pragma: no cover
 
     def get_stat_file(self, job, attempt: int):
         filename = f"{job.stat_file}{attempt}"
