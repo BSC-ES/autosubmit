@@ -1,9 +1,6 @@
 name: CI
 
 on:
-  workflow_run:
-    workflows: [Lint]
-    types: [completed]
   pull_request:
   workflow_dispatch:
   push:
@@ -33,6 +30,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -51,6 +50,15 @@ jobs:
           python -m pip install --upgrade pip packaging setuptools twine
           pip install --upgrade -e .[all]
 
+      - name: Show coverage dependencies
+        run: |
+          python - <<'PY'
+          from importlib.metadata import version
+
+          for package in ("pytest-cov", "coverage", "pytest-xdist"):
+              print(f"{package}: {version(package)}")
+          PY
+
       # NOTE: We used `--trace --full-trace` with pytest but had strange
       #       bugs in unit tests with py3.11:
       #       - TypeError: 'list' object is not callable
@@ -59,6 +67,9 @@ jobs:
       - name: Unit tests
         run: |
           pytest \
+            --cov=autosubmit \
+            --cov-config=.coveragerc \
+            --cov-report= \
             -n $(nproc) \
             --verbose --verbosity="2" \
             test/unit -m "not postgres and not profile and not profilelong"
@@ -80,6 +91,16 @@ jobs:
           fi
           coverage report
           coverage xml
+
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
 
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
@@ -113,6 +134,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -131,6 +154,15 @@ jobs:
           python -m pip install --upgrade pip packaging setuptools twine
           pip install --upgrade -e .[all]
 
+      - name: Show coverage dependencies
+        run: |
+          python - <<'PY'
+          from importlib.metadata import version
+
+          for package in ("pytest-cov", "coverage", "pytest-xdist"):
+              print(f"{package}: {version(package)}")
+          PY
+
       - name: Set up Git
         run: |
           # From: https://stackoverflow.com/questions/62960533/how-to-use-git-commands-during-a-github-action
@@ -148,6 +180,9 @@ jobs:
           export DISPLAY=:99
 
           pytest \
+            --cov=autosubmit \
+            --cov-config=.coveragerc \
+            --cov-report= \
             -n $(nproc) \
             test/integration \
             -m "${{ matrix.pytest-markers }}"
@@ -172,6 +207,16 @@ jobs:
           fi
           coverage report
           coverage xml
+
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
 
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
@@ -205,6 +250,16 @@ jobs:
           # Write the value to the GH Actions step output, so other steps can use it.
           echo "logs_found=$logs_found" >> $GITHUB_OUTPUT
 
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
+
       - name: Upload logs to GitHub
         if: failure() && steps.tar_logs.outputs.logs_found == 'true'
         uses: actions/upload-artifact@master
@@ -229,6 +284,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -245,10 +302,22 @@ jobs:
           python -m pip install --upgrade pip packaging setuptools twine
           pip install --upgrade -e .[all]
 
+      - name: Show coverage dependencies
+        run: |
+          python - <<'PY'
+          from importlib.metadata import version
+
+          for package in ("pytest-cov", "coverage", "pytest-xdist"):
+              print(f"{package}: {version(package)}")
+          PY
+
       # Run regression tests
       - name: Regression tests
         run: |
           pytest \
+            --cov=autosubmit \
+            --cov-config=.coveragerc \
+            --cov-report= \
             -n $(nproc) \
             test/regression \
             -m ''
@@ -271,6 +340,16 @@ jobs:
           coverage report
           coverage xml
 
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
+
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
         with:
@@ -290,6 +369,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -301,6 +382,15 @@ jobs:
           python -m pip install --upgrade pip packaging
           pip install --upgrade -e .[all]
 
+      - name: Show coverage dependencies
+        run: |
+          python - <<'PY'
+          from importlib.metadata import version
+
+          for package in ("pytest-cov", "coverage", "pytest-xdist"):
+              print(f"{package}: {version(package)}")
+          PY
+
       - name: Set up Git
         run: |
           # From: https://stackoverflow.com/questions/62960533/how-to-use-git-commands-during-a-github-action
@@ -311,8 +401,14 @@ jobs:
 
       - name: Integration tests
         run: |
+          Xvfb :99 -screen 0 1024x768x24 -ac &
+          export DISPLAY=:99
+
           pytest -x \
-            -n 3 \
+            --cov=autosubmit \
+            --cov-config=.coveragerc \
+            --cov-report= \
+            -n $(nproc) \
             test/integration \
             -m 'slurm and not profile and not profilelong'
 
@@ -333,6 +429,16 @@ jobs:
           fi
           coverage report
           coverage xml
+
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
 
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
@@ -358,6 +464,16 @@ jobs:
           # Write the value to the GH Actions step output, so other steps can use it.
           echo "logs_found=$logs_found" >> $GITHUB_OUTPUT
 
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
+
       - name: Upload logs to GitHub
         if: failure() && steps.tar_logs.outputs.logs_found == 'true'
         uses: actions/upload-artifact@master
@@ -372,6 +488,9 @@ jobs:
   #       without checking or deploying the produced HTML, just to i) verify that
   #       we can build it and ii) collect the coverage of the examples executed.
   test-docs:
+    env:
+      COVERAGE_RCFILE: ${{ github.workspace }}/.coveragerc
+      COVERAGE_PROCESS_START: ${{ github.workspace }}/.coveragerc
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
@@ -382,6 +501,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -397,6 +518,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip packaging setuptools twine
           pip install --upgrade -e .[all]
+
+      - name: Show coverage dependencies
+        run: |
+          python - <<'PY'
+          from importlib.metadata import version
+
+          for package in ("pytest-cov", "coverage", "pytest-xdist"):
+              print(f"{package}: {version(package)}")
+          PY
 
       # Run regression tests
       - name: Build docs
@@ -422,6 +552,16 @@ jobs:
           coverage report
           coverage xml
 
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
+
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
         with:
@@ -442,6 +582,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -469,6 +611,19 @@ jobs:
 
       - name: Download coverage artifacts
         uses: actions/download-artifact@v8
+
+      - name: Validate coverage artifacts
+        shell: bash
+        run: |
+          mapfile -t reports < <(find . -type f -name "coverage.xml" | sort)
+          
+          echo "Found ${#reports[@]} coverage reports:"
+          printf '%s\n' "${reports[@]}"
+          
+          if (( ${#reports[@]} != 10 )); then
+            echo "Expected 10 reports, found ${#reports[@]}."
+            exit 1
+          fi
 
       - name: Codecov upload
         uses: codecov/codecov-action@v7
