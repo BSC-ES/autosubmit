@@ -101,10 +101,12 @@ def test_handle_start_time_only_warns_in_the_past(frozen_clock, mocker):
     [
         "04:00:00",
         "2020-01-01 04:00:00",
+        "2020-01-01 03:59:00",
     ],
     ids=[
         "time only",
         "full date and time",
+        "full date and time, but same as now",
     ],
 )
 def test_handle_start_time_waits_until_target(frozen_clock, mocker, start_time):
