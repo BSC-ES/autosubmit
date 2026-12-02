@@ -291,8 +291,7 @@ class JobPackager:
         """Build a set of wrapped section names from the raw wrapper config.
 
         :param jobs_in_wrapper: Raw wrapper sections configuration.
-        :return: Set of uppercase section names that belong to some wrapper.
-        :rtype: set[str]
+        :return: Set of uppercase section names that belong to some wrapper.: set[str]
         """
         wrapped = set()
         if isinstance(jobs_in_wrapper, dict):
@@ -323,7 +322,6 @@ class JobPackager:
           blocked by the wrapper deadlock and cannot progress on its own.
 
         :return: True if there are non-wrapped jobs that block deadlock detection.
-        :rtype: bool
         """
         all_wrapped = self._get_wrapped_sections(self.jobs_in_wrapper)
 
@@ -795,13 +793,12 @@ class JobPackager:
                 for job in package.jobs[1:]:
                     job.ready_date = package.jobs[0].ready_date
 
-    def _divide_list_by_section(self, jobs_list):
+    def _divide_list_by_section(self, jobs_list) -> list['Job']:
         """
         Returns a dict() with as many keys as 'jobs_list' different sections
         The value for each key is a list() with all the jobs with the key section.
 
         :param jobs_list: list of jobs to be divided
-        :rtype: Dictionary Key: Section Name, Value: List(Job Object)
         """
         # .jobs_in_wrapper defined in .yml, see constructor.
         sections_split = {}
