@@ -1890,6 +1890,107 @@ def test_job_parameters_resolves_all_placeholders(autosubmit_config, monkeypatch
     assert parameters["TIMEFORMAT"] == "%keep_format_as_INTRODUCED%"
 
 
+def test_job_parameters_resolves_for_date(autosubmit_config, monkeypatch):
+    """Every default parameter must keep its own placeholder instead of being substituted.
+
+    The placeholders are rebuilt from ``default_parameters`` so each entry is
+    covered, including date directives and user ``SAFE_PLACEHOLDERS``.
+    """
+    as_conf = autosubmit_config('t000', {})
+
+    additional_experiment_data = {
+        "EXPERIMENT": {
+            "CALENDAR": "standard",
+            "CHUNKSIZE": 1,
+            "CHUNKSIZEUNIT": "month",
+            "DATELIST": 20200101,
+            "MEMBERS": "fc0",
+            "NUMCHUNKS": 1,
+            "SPLITSIZEUNIT": "day",
+        },
+        "CONFIG": {
+            "SAFE_PLACEHOLDERS": ["keep_format_as_INTRODUCED"]
+        },
+        "JOBS": {
+            "TEST_JOB_2": {
+                "ADDITIONAL_FILES": ["bla"],
+                "CHECK": "on_submission",
+                "CUSTOM_DIRECTIVES": "%CURRENT_OPA_CUSTOM_DIRECTIVES%",
+                "DEPENDENCIES": {
+                    "TEST_JOB_2": {"SPLITS_FROM": {"ALL": {}}},
+                    "TEST_JOB_2-1": {},
+                },
+                "EXCLUSIVE": "%CURRENT_OPA_EXCLUSIVE%",
+            },
+        },
+    }
+    as_conf.experiment_data = as_conf.experiment_data | additional_experiment_data
+    as_conf.set_default_parameters()
+    # Needed to monkeypatch reload to avoid overwriting experiment_data (the files does not exist in a unit-test)
+    monkeypatch.setattr(as_conf, 'reload', lambda: None)
+
+    # Rebuild each placeholder from the dict keys, not from a handwritten list,
+    # so every configured safe parameter is covered (date directives included).
+    placeholders = [f"%{key}%" for key in as_conf.default_parameters]
+    # Join with spaces so adjacent placeholders do not merge into each other.
+    as_conf.experiment_data["JOBS"]["TEST_JOB_2"]["SCRIPT"] = " ".join(placeholders)
+
+    job = Job(_EXPID, '1', Status.WAITING, 0)
+    job.section = 'TEST_JOB_2'
+    job.date = datetime(2020, 1, 1)
+    job.member = 'fc0'
+    job.platform_name = 'TEST_SLURM'
+
+    parameters = job.update_parameters(as_conf, set_attributes=True)
+
+    resolved = parameters["JOBS.TEST_JOB_2.SCRIPT"]
+    # A safe placeholder must reach the script untouched, so a value that is not
+    # exactly "%key%" (for example a missing closing "%") shows up here.
+    missing = [placeholder for placeholder in placeholders if placeholder not in resolved]
+    assert not missing, f"Default placeholders were substituted: {missing}"
+
+
+def test_job_parameters_resolves_values_of_date(autosubmit_config, monkeypatch):
+    """Test checking if any of the possible values on strftime will be substituted on the conversion"""
+    as_conf = autosubmit_config('t000', {})
+
+    additional_experiment_data = {
+        "EXPERIMENT": {
+            "CALENDAR": "standard",
+            "CHUNKSIZE": 1,
+            "CHUNKSIZEUNIT": "month",
+            "DATELIST": 20200101,
+            "MEMBERS": "fc0",
+            "NUMCHUNKS": 1,
+            "SPLITSIZEUNIT": "day",
+        },
+        "CONFIG": {
+            "SAFE_PLACEHOLDERS": ["keep_format_as_INTRODUCED"]
+        },
+        "JOBS": {
+            "TEST_JOB_2": {
+                "DEPENDENCIES": {
+                    "TEST_JOB_2": {"SPLITS_FROM": {"ALL": {}}},
+                    "TEST_JOB_2-1": {},
+                },
+                "SCRIPT": "%d%d-%d_%D%D%D_%y%y-%y_%Y%Y-%Y_%m%m-%m_%M%M-%M_%h-%H-"},
+        },
+    }
+    as_conf.experiment_data = as_conf.experiment_data | additional_experiment_data
+    as_conf.set_default_parameters()
+    # Needed to monkeypatch reload to avoid overwriting experiment_data ( the files does not exist in a unit-test)
+    monkeypatch.setattr(as_conf, 'reload', lambda: None)
+    job = Job(_EXPID, '1', Status.WAITING, 0)
+    job.section = 'TEST_JOB_2'
+    job.date = datetime(2020, 1, 1)
+    job.member = 'fc0'
+    job.platform_name = 'TEST_SLURM'
+
+    parameters = job.update_parameters(as_conf, set_attributes=True)
+
+    assert parameters["JOBS.TEST_JOB_2.SCRIPT"] == "%d%d-%d_%D%D%D_%y%y-%y_%Y%Y-%Y_%m%m-%m_%M%M-%M_%h-%H-"
+
+
 def test_update_job_parameters(autosubmit_config, experiment_data):
     as_conf = autosubmit_config(_EXPID, experiment_data=experiment_data)
     as_conf.experiment_data = as_conf.deep_normalize(as_conf.experiment_data)
