@@ -415,111 +415,6 @@ def test_clone_repository_force_clean_tree_rmtrees_without_backup(
     rmtree.assert_called_once()
 
 
-def test_clone_repository_force_aborts_on_uncommitted_changes(
-    autosubmit_config, mocker, tmp_path: Path
-) -> None:
-    """With backup disabled and uncommitted changes, force aborts and touches nothing."""
-    as_conf = autosubmit_config(
-        _EXPID,
-        experiment_data={
-            "GIT": {
-                "PROJECT_ORIGIN": "https://github.com/user/repo.git",
-                "PROJECT_BRANCH": "main",
-                "PROJECT_COMMIT": "",
-                "REMOTE_CLONE_ROOT": "workflow",
-            },
-            "PROJECT": {
-                "PROJECT_TYPE": "GIT",
-                "PROJECT_DESTINATION": "git_project",
-            },
-        },
-    )
-
-    as_conf.get_git_project_backup = lambda: False
-
-    platform = mocker.Mock()
-    submitter_cls = mocker.patch("autosubmit.git.autosubmit_git.ParamikoSubmitter")
-    submitter_cls.return_value.platforms = {as_conf.get_platform(): platform}
-
-    project_path = tmp_path / as_conf.expid / "proj"
-    destination = project_path / as_conf.get_project_destination()
-    # Create a real .git so the pre-flight fires.
-    (destination / ".git").mkdir(parents=True)
-
-    mocker.patch("autosubmit.git.autosubmit_git.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path))
-    mocker.patch(
-        "autosubmit.git.autosubmit_git.os.path.exists",
-        side_effect=lambda p: Path(p) == project_path,
-    )
-    mocker.patch(
-        "autosubmit.git.autosubmit_git._get_uncommitted_code",
-        return_value=" M file.py\n",
-    )
-
-    move = mocker.patch("autosubmit.git.autosubmit_git.shutil.move")
-    rmtree = mocker.patch("autosubmit.git.autosubmit_git.shutil.rmtree")
-
-    with pytest.raises(AutosubmitCritical):
-        clone_repository(as_conf, True)
-
-    move.assert_not_called()
-    rmtree.assert_not_called()
-
-
-def test_clone_repository_force_aborts_on_unpushed_commits(
-    autosubmit_config, mocker, tmp_path: Path
-) -> None:
-    """With backup disabled and unpushed commits, force aborts and touches nothing."""
-    as_conf = autosubmit_config(
-        _EXPID,
-        experiment_data={
-            "GIT": {
-                "PROJECT_ORIGIN": "https://github.com/user/repo.git",
-                "PROJECT_BRANCH": "main",
-                "PROJECT_COMMIT": "",
-                "REMOTE_CLONE_ROOT": "workflow",
-            },
-            "PROJECT": {
-                "PROJECT_TYPE": "GIT",
-                "PROJECT_DESTINATION": "git_project",
-            },
-        },
-    )
-
-    as_conf.get_git_project_backup = lambda: False
-
-    platform = mocker.Mock()
-    submitter_cls = mocker.patch("autosubmit.git.autosubmit_git.ParamikoSubmitter")
-    submitter_cls.return_value.platforms = {as_conf.get_platform(): platform}
-
-    project_path = tmp_path / as_conf.expid / "proj"
-    destination = project_path / as_conf.get_project_destination()
-    (destination / ".git").mkdir(parents=True)
-
-    mocker.patch("autosubmit.git.autosubmit_git.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path))
-    mocker.patch(
-        "autosubmit.git.autosubmit_git.os.path.exists",
-        side_effect=lambda p: Path(p) == project_path,
-    )
-    mocker.patch(
-        "autosubmit.git.autosubmit_git._get_uncommitted_code",
-        return_value=None,
-    )
-    mocker.patch(
-        "autosubmit.git.autosubmit_git._get_code_not_pushed",
-        return_value="abc123 Commit message\n",
-    )
-
-    move = mocker.patch("autosubmit.git.autosubmit_git.shutil.move")
-    rmtree = mocker.patch("autosubmit.git.autosubmit_git.shutil.rmtree")
-
-    with pytest.raises(AutosubmitCritical):
-        clone_repository(as_conf, True)
-
-    move.assert_not_called()
-    rmtree.assert_not_called()
-
-
 def test_clone_repository_without_single_branch(autosubmit_config, mocker) -> None:
     """Verify that a normal Git clone is used when ``FETCH_SINGLE_BRANCH`` is disabled."""
     as_conf = autosubmit_config(
@@ -904,6 +799,61 @@ def test_clone_repository_removes_backup_after_success(autosubmit_config, mocker
     move.assert_called_once_with(str(project_path), str(backup_path))
     # Backup was removed at the end
     rmtree.assert_called_once_with(str(backup_path))
+
+
+@pytest.mark.parametrize(
+    "backup_enabled,fail_on,expected_backups",
+    [
+        (True, None, []),
+        (True, "git checkout", ["proj_123"]),
+        (True, "git clone", []),
+        (False, None, []),
+    ],
+    ids=["backup-removed-on-success", "backup-kept-on-submodule-failure",
+         "backup-restored-on-clone-failure", "no-backup"],
+)
+def test_clone_repository_backup_folder(autosubmit_config, mocker, backup_enabled, fail_on, expected_backups) -> None:
+    """The backup folder is only created when enabled, and only kept if a submodule fails."""
+    as_conf = autosubmit_config(_EXPID, experiment_data={
+        "GIT": {
+            "PROJECT_ORIGIN": "https://github.com/user/repo.git",
+            "PROJECT_BRANCH": "main",
+            "PROJECT_COMMIT": "",
+        },
+        "PROJECT": {
+            "PROJECT_TYPE": "GIT",
+            "PROJECT_DESTINATION": "git_project",
+        },
+    })
+    as_conf.get_git_project_backup = lambda: backup_enabled
+
+    submitter_cls = mocker.patch("autosubmit.git.autosubmit_git.ParamikoSubmitter")
+    submitter_cls.return_value.platforms = {as_conf.get_platform(): mocker.Mock()}
+    mocker.patch("autosubmit.git.autosubmit_git.time", return_value=123)
+
+    exp_dir = Path(BasicConfig.LOCAL_ROOT_DIR) / _EXPID
+    project_path = exp_dir / BasicConfig.LOCAL_PROJ_DIR
+    (project_path / "git_project").mkdir(parents=True)
+    (project_path / "git_project" / "old.txt").write_text("old")
+
+    # noinspection PyUnusedLocal
+    def check_output(command, shell):
+        if command == "git --version":
+            return b"git version 2.39.0\n"
+        if fail_on and fail_on in command:
+            raise CalledProcessError(1, command)
+        return b""
+
+    mocker.patch("autosubmit.git.autosubmit_git.subprocess.check_output", side_effect=check_output)
+
+    if fail_on == "git clone":
+        with pytest.raises(AutosubmitCritical):
+            clone_repository(as_conf, True)
+        assert (project_path / "git_project" / "old.txt").exists()
+    else:
+        clone_repository(as_conf, True)
+
+    assert sorted(p.name for p in exp_dir.glob("proj_*")) == expected_backups
 
 
 def test_clone_repository_submodules_empty_list_with_depth(autosubmit_config, mocker) -> None:

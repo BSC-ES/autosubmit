@@ -2173,7 +2173,7 @@ class AutosubmitConfig:
 
         :return: whether to preserve the current ``proj/`` directory as ``proj_{timestamp}`` on refresh
         """
-        return as_bool(self.get_section(['GIT', 'PROJECT_BACKUP'], None), 
+        return as_bool(self.get_section(['GIT', 'PROJECT_BACKUP'], None),
                        BasicConfig.GIT_PROJECT_BACKUP, 'GIT.PROJECT_BACKUP')
     
     def get_git_project_branch(self) -> str:

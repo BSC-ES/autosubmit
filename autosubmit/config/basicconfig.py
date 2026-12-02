@@ -64,7 +64,7 @@ class BasicConfig:
     CONFIG_FILE_FOUND = False
     DATABASE_BACKEND = "sqlite"
     DATABASE_CONN_URL = ""
-    GIT_PROJECT_BACKUP = False
+    GIT_PROJECT_BACKUP = True
     DATABASE_BACKUP = True
     LOG_RECOVERY_TIMEOUT: int = 60 * 5
     EXPERIMENT_LOCK_TIMEOUT: float = 10.0

@@ -243,23 +243,9 @@ def clone_repository(as_conf: AutosubmitConfig, force: bool) -> bool:
     project_backup_path = str(Path(BasicConfig.LOCAL_ROOT_DIR) / as_conf.expid / f'proj_{int(time())}')
     git_path = as_conf.get_project_dir()
 
-    if force and Path(project_path).exists():
-        backup_enabled = as_conf.get_git_project_backup()
-        if backup_enabled:
-            Log.info(f"Making a backup of your current proj folder at {project_backup_path}")
-            shutil.move(project_path, project_backup_path)
-        else:
-            # Pre-flight: refuse to destroy uncommitted or unpushed work.
-            proj_git_dir = Path(project_path) / project_destination
-            if proj_git_dir.is_dir() and (proj_git_dir / '.git').is_dir():
-                if _get_uncommitted_code(proj_git_dir):
-                    raise AutosubmitCritical(
-                        "Refusing to refresh: the project has uncommitted changes. Commit and push them, "
-                        "or enable GIT.PROJECT_BACKUP.", 7013)
-                if _get_code_not_pushed(proj_git_dir):
-                    raise AutosubmitCritical(
-                        "Refusing to refresh: the project has unpushed commits. Push them, "
-                        "or enable GIT.PROJECT_BACKUP.", 7064)
+    if force and Path(project_path).exists() and as_conf.get_git_project_backup():
+        Log.info(f"Making a backup of your current proj folder at {project_backup_path}")
+        shutil.move(project_path, project_backup_path)
 
     if os.path.exists(os.path.join(project_path, project_destination)):
         Log.info("Using project folder: {0}", project_path)

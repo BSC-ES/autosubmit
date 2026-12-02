@@ -116,25 +116,30 @@ where *<EXPID>* is the experiment identifier.
 
 It checks the experiment configuration and copies code from the original repository to project directory.
 
-For Git projects, the project directory ``<EXPID>/proj`` is deleted and cloned again. By default no
-backup is kept, and the refresh is refused if the Git repository has uncommitted changes or unpushed
-commits. Commit and push your work, then run the command again.
+For Git projects, the project directory ``<EXPID>/proj`` is deleted and cloned again.
 
-.. warning:: Files ignored by Git (for example, build outputs) are deleted without warning.
+.. warning:: Local changes in ``<EXPID>/proj`` that are not committed and pushed are lost after
+    a successful refresh.
 
-To keep the old project directory as ``<EXPID>/proj_<timestamp>`` instead, enable the backup in the
-experiment configuration or in ``.autosubmitrc``. The experiment setting takes precedence. The backup is
-removed after a successful refresh.
+During the refresh, Autosubmit keeps a backup of the old project directory in
+``<EXPID>/proj_<timestamp>``:
+
+* If the refresh succeeds, the backup is removed.
+* If cloning fails, the backup is restored to ``<EXPID>/proj``.
+* If a submodule fails to update, the backup is kept.
+
+The backup is enabled by default. To disable it, for example to save disk space with large projects,
+set it in the experiment configuration or in ``.autosubmitrc``. The experiment setting takes precedence.
 
 .. code-block:: yaml
 
     GIT:
-      PROJECT_BACKUP: true
+      PROJECT_BACKUP: false
 
 .. code-block:: ini
 
     [config]
-    git_project_backup = true
+    git_project_backup = false
 
 Options:
 
