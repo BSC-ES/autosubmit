@@ -226,7 +226,7 @@ def test_execute_replace_collapses_duplicates(sqlite_engine) -> None:
         pytest.param(
             {"id": 1, "name": "a", "value": "b"},
             "id",
-            r"key_columns must be a sequence, not a single string",
+            r"key_columns must be a list of column names, not a single string",
             id="single key column",
         ),
         pytest.param(

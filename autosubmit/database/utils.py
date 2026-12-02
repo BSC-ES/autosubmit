@@ -28,7 +28,7 @@ creates and the legacy databases deployed in the hubs, which lack constraints
 that ``INSERT ... ON CONFLICT`` requires.
 """
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from typing import Any, TypeVar
 
 from sqlalchemy import Connection, Table, delete, insert
@@ -45,9 +45,6 @@ __all__ = [
 ]
 
 T = TypeVar("T")
-
-KeyColumns = Sequence[str]
-"""Names of the columns that identify a row."""
 
 SQLITE_MAX_PARAMS = 999
 """Conservative floor: SQLite builds vary (999 / 32766).
@@ -126,7 +123,7 @@ def _validate_values(table: Table, values: Mapping[str, Any]) -> None:
 
 
 def _key_names(
-    table: Table, values: Mapping[str, Any], key_columns: KeyColumns
+    table: Table, values: Mapping[str, Any], key_columns: list[str]
 ) -> list[str]:
     """Validate the key columns against the table.
 
@@ -140,7 +137,7 @@ def _key_names(
     """
     if isinstance(key_columns, str):
         raise ValueError(
-            "key_columns must be a sequence, not a single string"
+            "key_columns must be a list of column names, not a single string"
         )
     if not key_columns:
         raise ValueError("key_columns must contain at least one column name")
@@ -168,7 +165,7 @@ def execute_upsert(
     conn: Connection,
     table: Table,
     values: Mapping[str, Any],
-    key_columns: KeyColumns,
+    key_columns: list[str],
 ) -> int:
     """Run an ``INSERT ... ON CONFLICT DO UPDATE`` statement on the given table.
 
@@ -213,7 +210,7 @@ def execute_replace(
     conn: Connection,
     table: Table,
     values: Mapping[str, Any],
-    key_columns: KeyColumns,
+    key_columns: list[str],
 ) -> int:
     """Run a ``DELETE`` + ``INSERT`` statement on the given table.
 
@@ -243,7 +240,7 @@ def upsert_or_replace(
     conn: Connection,
     table: Table,
     values: Mapping[str, Any],
-    key_columns: KeyColumns,
+    key_columns: list[str],
 ) -> int:
     """Run an upsert or replace statement on the given table.
 
