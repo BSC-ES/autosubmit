@@ -26,7 +26,7 @@ import pytest
 import autosubmit.helpers.autosubmit_helper as helper
 from autosubmit.log.log import AutosubmitCritical
 
-_EXPID = 't000'
+_EXPID = "t000"
 
 FROZEN_NOW = datetime.fromisoformat("2020-01-01 03:59:00")
 """Without timezone on purpose, since `handle_start_time` only accepts this format."""
@@ -101,12 +101,10 @@ def test_handle_start_time_only_warns_in_the_past(frozen_clock, mocker):
     [
         "04:00:00",
         "2020-01-01 04:00:00",
-        "2020-01-01 03:59:00",
     ],
     ids=[
         "time only",
         "full date and time",
-        "full date and time, but same as now",
     ],
 )
 def test_handle_start_time_waits_until_target(frozen_clock, mocker, start_time):
@@ -118,6 +116,17 @@ def test_handle_start_time_waits_until_target(frozen_clock, mocker, start_time):
     frozen_clock.sleep.assert_called()
     assert frozen_clock.clock["now"] == datetime.fromisoformat("2020-01-01 04:00:00")
     critical.assert_not_called()
+
+
+def test_handle_start_time_now(frozen_clock, mocker):
+    """A time equal to now is not waited for."""
+    critical = mocker.patch.object(helper.Log, "critical")
+
+    helper.handle_start_time("2020-01-01 03:59:00")
+
+    frozen_clock.sleep.assert_not_called()
+    critical.assert_not_called()
+    assert frozen_clock.clock["now"] == FROZEN_NOW
 
 
 @pytest.mark.parametrize(
