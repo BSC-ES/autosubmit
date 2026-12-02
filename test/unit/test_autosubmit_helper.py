@@ -1,4 +1,4 @@
-# Copyright 2015-2025 Earth Sciences Department, BSC-CNS
+# Copyright 2015-2026 Earth Sciences Department, BSC-CNS
 #
 # This file is part of Autosubmit.
 #
@@ -28,44 +28,94 @@ from autosubmit.log.log import AutosubmitCritical
 
 _EXPID = 't000'
 
+FROZEN_NOW = datetime.fromisoformat("2020-01-01 03:59:00")
+"""Without timezone on purpose, since `handle_start_time` only accepts this format."""
 
-@pytest.mark.parametrize(
-    "time",
-    [
-        "04-00-00",
-        "04:00:00",
-        "2020:01:01 04:00:00",
-        "2020-01-01 04:00:00",
-        datetime.now() + timedelta(seconds=5),
-    ],
-    ids=[
-        "wrong format hours",
-        "right format hours",
-        "fulldate wrong format",
-        "fulldate right format",
-        "execute in 5 seconds",
-    ],
-)
-def test_handle_start_time(mocker, time):
-    """Test the function handle_start_time inside autosubmit_helper.
 
-    The clock is frozen so the test never depends on the wallclock."""
-    clock = {"now": datetime(2020, 1, 1, 3, 59, 0)}
+@pytest.fixture
+def frozen_clock(mocker):
+    """Freeze the clock to a specific time. Only advance the clock when the test calls ``sleep``."""
+    clock = {"now": FROZEN_NOW}
 
     class FrozenDatetime(datetime):
         @classmethod
         def now(cls, tz=None):
-            current = clock["now"]
-            clock["now"] = current + timedelta(seconds=1)
-            return current
+            return clock["now"]
 
-    mocker.patch(
-        "autosubmit.helpers.autosubmit_helper.datetime",
-        SimpleNamespace(datetime=FrozenDatetime),
-    )
-    mocker.patch("autosubmit.helpers.autosubmit_helper.sleep")
+    mocker.patch.object(helper, "datetime", SimpleNamespace(datetime=FrozenDatetime))
 
-    assert helper.handle_start_time(time) is None
+    def advance(seconds):
+        clock["now"] += timedelta(seconds=seconds)
+
+    sleep = mocker.patch.object(helper, "sleep", side_effect=advance)
+    return SimpleNamespace(sleep=sleep, clock=clock)
+
+
+def test_handle_start_time_without_value(frozen_clock, mocker):
+    """If no start time is provided, the function should return immediately."""
+    critical = mocker.patch.object(helper.Log, "critical")
+
+    helper.handle_start_time(None)
+    helper.handle_start_time("")
+
+    frozen_clock.sleep.assert_not_called()
+    critical.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [
+        "04-00-00",
+        "2020:01:01 04:00:00",
+        "invalid-date",
+        2020,
+    ],
+    ids=[
+        "wrong hours separator",
+        "wrong date separator",
+        "not a date",
+        "not a string",
+    ],
+)
+def test_handle_start_time_rejects_invalid_formats(frozen_clock, start_time):
+    """If an invalid start time is provided, the function should raise an exception."""
+    with pytest.raises(AutosubmitCritical) as error:
+        helper.handle_start_time(start_time)
+
+    assert error.value.code == 7011
+    frozen_clock.sleep.assert_not_called()
+
+
+def test_handle_start_time_only_warns_in_the_past(frozen_clock, mocker):
+    """A time in the past is reported as skipped, not wait."""
+    critical = mocker.patch.object(helper.Log, "critical")
+
+    helper.handle_start_time("2020-01-01 03:58:00")
+
+    frozen_clock.sleep.assert_not_called()
+    critical.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [
+        "04:00:00",
+        "2020-01-01 04:00:00",
+    ],
+    ids=[
+        "time only",
+        "full date and time",
+    ],
+)
+def test_handle_start_time_waits_until_target(frozen_clock, mocker, start_time):
+    """A time in the future is waited for, with a sleep every second."""
+    critical = mocker.patch.object(helper.Log, "critical")
+
+    helper.handle_start_time(start_time)
+
+    frozen_clock.sleep.assert_called()
+    assert frozen_clock.clock["now"] == datetime.fromisoformat("2020-01-01 04:00:00")
+    critical.assert_not_called()
 
 
 @pytest.mark.parametrize(

@@ -30,7 +30,7 @@ examples:
     $ autosubmit run a000
 
     # run an experiment starting from a specific time:
-    $ autosubmit run a000 --start_time 20250101T000000
+    $ autosubmit run a000 --start_time "2021-02-15 15:30:00"
 
     # start an experiment after another experiment has completed:
     $ autosubmit run a000 --start_after a001
