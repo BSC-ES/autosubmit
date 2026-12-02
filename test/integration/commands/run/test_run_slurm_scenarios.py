@@ -17,7 +17,7 @@
 
 """Tests that run diverse scenarios for Autosubmit run with a ``slurm`` platform
 and checks the database for expected results."""
-
+import contextlib
 import sqlite3
 import time
 from getpass import getuser
@@ -659,6 +659,7 @@ def test_wrapper_config(
                 filter_section=None,  # type: ignore
                 filter_status=None,  # type: ignore
                 quick=run_type == "quick-inspect",
+                lock_acquired=True,
             )
         templates_dir = Path(tmp_path) / as_exp.expid / "tmp"
         asthread_files = list(templates_dir.rglob("*ASThread*"))
@@ -792,20 +793,13 @@ def test_run_uninterrupted_multiple_vertical_wrappers(
     successful and failing jobs, verifying database entries and recovered log files.
 
     :param autosubmit_exp: Fixture that creates and manages an Autosubmit experiment.
-    :type autosubmit_exp: AutosubmitExperimentFixture
     :param jobs_data: YAML string with the experiment jobs/wrappers configuration.
-    :type jobs_data: str
     :param expected_db_entries: Expected total number of rows in ``job_data`` table.
-    :type expected_db_entries: int
     :param final_status: Expected final experiment status (``'COMPLETED'`` or ``'FAILED'``).
-    :type final_status: str
     :param wrapper_type: Wrapper type used in this scenario (e.g. ``'vertical'``).
-    :type wrapper_type: str
     :param slurm_server: Docker container running the Slurm scheduler.
-    :type slurm_server: Container
     :param prepare_scratch: Fixture that sets up the scratch directory for the experiment.
     :param general_data: Common experiment configuration shared across tests.
-    :type general_data: dict
     """
     yaml = YAML(typ="rt")
     as_exp = autosubmit_exp(
@@ -836,6 +830,65 @@ def test_run_uninterrupted_multiple_vertical_wrappers(
 @pytest.mark.docker
 @pytest.mark.slurm
 @pytest.mark.ssh
+def test_run_vertical_wrapper_single_lineage_parallel_chunks(
+        autosubmit_exp: 'AutosubmitExperimentFixture',
+        slurm_server: 'Container',
+        prepare_scratch,
+        general_data: dict,
+) -> None:
+    """Vertical wrappers over independent chunk jobs form single-job lineages.
+
+    With single-lineage wrapping each chunk is its own lineage, so the packages
+    stay below ``MIN_WRAPPED``. The run must still submit them and complete (no
+    deadlock/hang), and the wrapper tables must record one wrapper per chunk.
+
+    :param autosubmit_exp: Fixture that creates and manages an Autosubmit experiment.
+    :param slurm_server: Docker container running the Slurm scheduler.
+    :param prepare_scratch: Fixture that sets up the scratch directory.
+    :param general_data: Common experiment configuration shared across tests.
+    """
+    jobs_data = dedent("""\
+    EXPERIMENT:
+        NUMCHUNKS: '3'
+    JOBS:
+        wjob:
+            SCRIPT: |
+                echo "Hello from independent chunk=%CHUNK%"
+                sleep 1
+            PLATFORM: TEST_SLURM
+            RUNNING: chunk
+            wallclock: 00:01
+    wrappers:
+        wrapper_w:
+            JOBS_IN_WRAPPER: wjob
+            TYPE: vertical
+            policy: flexible
+    """)
+    yaml = YAML(typ='rt')
+    as_exp = autosubmit_exp(experiment_data=general_data | yaml.load(jobs_data), include_jobs=False, create=True)
+    prepare_scratch(expid=as_exp.expid)
+    as_conf = as_exp.as_conf
+    exp_path = Path(BasicConfig.LOCAL_ROOT_DIR, as_exp.expid)
+    tmp_path = Path(exp_path, BasicConfig.LOCAL_TMP_DIR)
+    log_dir = tmp_path / f"LOG_{as_exp.expid}"
+    as_conf.set_last_as_command('run')
+
+    exit_code = run(expid=as_exp.expid)
+    _assert_exit_code("COMPLETED", exit_code)
+
+    run_tmpdir = Path(BasicConfig.LOCAL_ROOT_DIR)
+    db_check_list = _check_db_fields(run_tmpdir, 3, as_exp.expid, "vertical")
+    files_check_list = _check_files_recovered(as_conf, log_dir, expected_files=3 * 2)
+    assert_run_results(db_check_list, files_check_list, run_tmpdir, as_exp.expid)
+
+    wrapper_db_check_list = _check_wrapper_db_fields(
+        run_tmpdir, as_exp.expid, preview=False, expected_wrappers=3, expected_inner_jobs=3)
+    _assert_wrapper_db_fields(wrapper_db_check_list)
+
+
+@pytest.mark.docker
+@pytest.mark.slurm
+@pytest.mark.ssh
 @pytest.mark.parametrize(
     "jobs_data,expected_db_entries,final_status,wrapper_type",
     _MULTIPLE_VERTICAL_WRAPPERS_PARAMS,
@@ -857,20 +910,13 @@ def test_run_interrupted_multiple_vertical_wrappers(
     recovered log files after the full run completes.
 
     :param autosubmit_exp: Fixture that creates and manages an Autosubmit experiment.
-    :type autosubmit_exp: AutosubmitExperimentFixture
     :param jobs_data: YAML string with the experiment jobs/wrappers configuration.
-    :type jobs_data: str
     :param expected_db_entries: Expected total number of rows in ``job_data`` table.
-    :type expected_db_entries: int
     :param final_status: Expected final experiment status (``'COMPLETED'`` or ``'FAILED'``).
-    :type final_status: str
     :param wrapper_type: Wrapper type used in this scenario (e.g. ``'vertical'``).
-    :type wrapper_type: str
     :param slurm_server: Docker container running the Slurm scheduler.
-    :type slurm_server: Container
     :param prepare_scratch: Fixture that sets up the scratch directory for the experiment.
     :param general_data: Common experiment configuration shared across tests.
-    :type general_data: dict
     """
     yaml = YAML(typ="rt")
     as_exp = autosubmit_exp(
@@ -1110,6 +1156,7 @@ def test_inspect_wrappers(
         filter_section=None,  # type: ignore
         filter_status=None,  # type: ignore
         quick=False,
+        lock_acquired=True,
     )
 
     templates_dir = (
@@ -1496,8 +1543,7 @@ def test_run_interrupted_destine_like(
     prepare_scratch,
     general_data: dict,
 ) -> None:
-    """
-    Test ``autosubmit run`` (interrupted mid-run then resumed) with a
+    """Test ``autosubmit run`` (interrupted mid-run then resumed) with a
     scaled-down DestinE-like workflow using vertical wrappers.
     """
     yaml = YAML(typ="rt")
@@ -1546,6 +1592,23 @@ def test_run_interrupted_destine_like(
     assert len(asthread_files) == 7, (
         f"Expected 7 ASThread files, found {len(asthread_files)}"
     )
+
+
+@pytest.mark.docker
+@pytest.mark.slurm
+@pytest.mark.ssh
+def test_build_and_connect_platform_slurm(autosubmit_exp, slurm_server, general_data):
+    """build_and_connect_platform creates a connected SlurmPlatform from real config."""
+    experiment_data = general_data | {
+        "EXPERIMENT": {"MEMBERS": "fc0", "NUMCHUNKS": "1"},
+    }
+    as_exp = autosubmit_exp(
+        experiment_data=experiment_data, include_jobs=False, create=True
+    )
+    plat = build_and_connect_platform("TEST_SLURM", as_exp.as_conf, as_exp.expid)
+    assert type(plat).__name__ == "SlurmPlatform"
+    assert plat.TYPE == "slurm"
+    assert plat.connected
 
 
 @pytest.mark.timeout(120)
@@ -1602,6 +1665,7 @@ def test_inspect_monitor_run_uninterrupted_destine_like(
             filter_section=None,  # type: ignore
             filter_status=None,  # type: ignore
             quick=False,
+            lock_acquired=True,
         )
 
         # Verify preview wrapper tables
@@ -1739,23 +1803,6 @@ def test_recover_stale_row(
                 assert int(r["finish"]) >= int(r["submit"])
                 if int(r["start"]) > 0:
                     assert int(r["finish"]) >= int(r["start"])
-
-
-@pytest.mark.docker
-@pytest.mark.slurm
-@pytest.mark.ssh
-def test_build_and_connect_platform_slurm(autosubmit_exp, slurm_server, general_data):
-    """build_and_connect_platform creates a connected SlurmPlatform from real config."""
-    experiment_data = general_data | {
-        "EXPERIMENT": {"MEMBERS": "fc0", "NUMCHUNKS": "1"},
-    }
-    as_exp = autosubmit_exp(
-        experiment_data=experiment_data, include_jobs=False, create=True
-    )
-    plat = build_and_connect_platform("TEST_SLURM", as_exp.as_conf, as_exp.expid)
-    assert type(plat).__name__ == "SlurmPlatform"
-    assert plat.TYPE == "slurm"
-    assert plat.connected
 
 
 @pytest.mark.parametrize(
@@ -2039,3 +2086,48 @@ def test_run_uninterrupted(
             e_msg += f"{check}: {value}\n"
     _assert_db_fields(db_check_list)
     _assert_files_recovered(files_check_list)
+
+
+def test_inspect_date(tmp_path, autosubmit_exp) -> None:
+    """Test inspect with wrappers."""
+    exp = autosubmit_exp(
+        experiment_data={
+            "EXPERIMENT": {
+                "NUMCHUNKS": "2",
+            },
+            "JOBS": {
+                "A": {
+                    "SCRIPT": "echo $(date '+%Y-%m-%d %H:%M:%S')",
+                    "RUNNING": "chunk",
+                    "DEPENDENCIES": "A-1",
+                    "WALLCLOCK": "00:01",
+                }
+            },
+        },
+        include_jobs=False,
+        create=True,
+    )
+    exp.as_conf.set_last_as_command("inspect")
+
+    # Inspect
+    inspect(
+        expid=exp.expid,
+        lst=None,  # type: ignore
+        check_wrapper=True,
+        force=True,
+        filter_chunks=None,  # type: ignore
+        filter_section=None,  # type: ignore
+        filter_status=None,  # type: ignore
+        quick=False,
+    )
+
+    templates_dir = (
+        Path(BasicConfig.LOCAL_ROOT_DIR) / exp.expid / BasicConfig.LOCAL_TMP_DIR
+    )
+    files_path = [t for t in templates_dir.glob(f"{exp.expid}*.cmd")]
+    with contextlib.ExitStack() as stack:
+        files = [stack.enter_context(open(fn)) for fn in files_path]
+        for file in files:
+            if "echo $(date '+%Y-%m-%d %H:%M:%S')" not in file.read():
+                assert False
+        

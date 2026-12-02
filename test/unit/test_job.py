@@ -1890,6 +1890,107 @@ def test_job_parameters_resolves_all_placeholders(autosubmit_config, monkeypatch
     assert parameters["TIMEFORMAT"] == "%keep_format_as_INTRODUCED%"
 
 
+def test_job_parameters_resolves_for_date(autosubmit_config, monkeypatch):
+    """Every default parameter must keep its own placeholder instead of being substituted.
+
+    The placeholders are rebuilt from ``default_parameters`` so each entry is
+    covered, including date directives and user ``SAFE_PLACEHOLDERS``.
+    """
+    as_conf = autosubmit_config('t000', {})
+
+    additional_experiment_data = {
+        "EXPERIMENT": {
+            "CALENDAR": "standard",
+            "CHUNKSIZE": 1,
+            "CHUNKSIZEUNIT": "month",
+            "DATELIST": 20200101,
+            "MEMBERS": "fc0",
+            "NUMCHUNKS": 1,
+            "SPLITSIZEUNIT": "day",
+        },
+        "CONFIG": {
+            "SAFE_PLACEHOLDERS": ["keep_format_as_INTRODUCED"]
+        },
+        "JOBS": {
+            "TEST_JOB_2": {
+                "ADDITIONAL_FILES": ["bla"],
+                "CHECK": "on_submission",
+                "CUSTOM_DIRECTIVES": "%CURRENT_OPA_CUSTOM_DIRECTIVES%",
+                "DEPENDENCIES": {
+                    "TEST_JOB_2": {"SPLITS_FROM": {"ALL": {}}},
+                    "TEST_JOB_2-1": {},
+                },
+                "EXCLUSIVE": "%CURRENT_OPA_EXCLUSIVE%",
+            },
+        },
+    }
+    as_conf.experiment_data = as_conf.experiment_data | additional_experiment_data
+    as_conf.set_default_parameters()
+    # Needed to monkeypatch reload to avoid overwriting experiment_data (the files does not exist in a unit-test)
+    monkeypatch.setattr(as_conf, 'reload', lambda: None)
+
+    # Rebuild each placeholder from the dict keys, not from a handwritten list,
+    # so every configured safe parameter is covered (date directives included).
+    placeholders = [f"%{key}%" for key in as_conf.default_parameters]
+    # Join with spaces so adjacent placeholders do not merge into each other.
+    as_conf.experiment_data["JOBS"]["TEST_JOB_2"]["SCRIPT"] = " ".join(placeholders)
+
+    job = Job(_EXPID, '1', Status.WAITING, 0)
+    job.section = 'TEST_JOB_2'
+    job.date = datetime(2020, 1, 1)
+    job.member = 'fc0'
+    job.platform_name = 'TEST_SLURM'
+
+    parameters = job.update_parameters(as_conf, set_attributes=True)
+
+    resolved = parameters["JOBS.TEST_JOB_2.SCRIPT"]
+    # A safe placeholder must reach the script untouched, so a value that is not
+    # exactly "%key%" (for example a missing closing "%") shows up here.
+    missing = [placeholder for placeholder in placeholders if placeholder not in resolved]
+    assert not missing, f"Default placeholders were substituted: {missing}"
+
+
+def test_job_parameters_resolves_values_of_date(autosubmit_config, monkeypatch):
+    """Test checking if any of the possible values on strftime will be substituted on the conversion"""
+    as_conf = autosubmit_config('t000', {})
+
+    additional_experiment_data = {
+        "EXPERIMENT": {
+            "CALENDAR": "standard",
+            "CHUNKSIZE": 1,
+            "CHUNKSIZEUNIT": "month",
+            "DATELIST": 20200101,
+            "MEMBERS": "fc0",
+            "NUMCHUNKS": 1,
+            "SPLITSIZEUNIT": "day",
+        },
+        "CONFIG": {
+            "SAFE_PLACEHOLDERS": ["keep_format_as_INTRODUCED"]
+        },
+        "JOBS": {
+            "TEST_JOB_2": {
+                "DEPENDENCIES": {
+                    "TEST_JOB_2": {"SPLITS_FROM": {"ALL": {}}},
+                    "TEST_JOB_2-1": {},
+                },
+                "SCRIPT": "%d%d-%d_%D%D%D_%y%y-%y_%Y%Y-%Y_%m%m-%m_%M%M-%M_%h-%H-"},
+        },
+    }
+    as_conf.experiment_data = as_conf.experiment_data | additional_experiment_data
+    as_conf.set_default_parameters()
+    # Needed to monkeypatch reload to avoid overwriting experiment_data ( the files does not exist in a unit-test)
+    monkeypatch.setattr(as_conf, 'reload', lambda: None)
+    job = Job(_EXPID, '1', Status.WAITING, 0)
+    job.section = 'TEST_JOB_2'
+    job.date = datetime(2020, 1, 1)
+    job.member = 'fc0'
+    job.platform_name = 'TEST_SLURM'
+
+    parameters = job.update_parameters(as_conf, set_attributes=True)
+
+    assert parameters["JOBS.TEST_JOB_2.SCRIPT"] == "%d%d-%d_%D%D%D_%y%y-%y_%Y%Y-%Y_%m%m-%m_%M%M-%M_%h-%H-"
+
+
 def test_update_job_parameters(autosubmit_config, experiment_data):
     as_conf = autosubmit_config(_EXPID, experiment_data=experiment_data)
     as_conf.experiment_data = as_conf.deep_normalize(as_conf.experiment_data)
@@ -2125,12 +2226,13 @@ def test_update_check_variables(autosubmit_config, experiment_data):
         assert job.check_warnings is True
 
 
-def test_update_parameters(autosubmit_config, experiment_data):
+def test_update_parameters(autosubmit_config, experiment_data, local, tmp_path):
     job = Job('test_job', 1, Status.READY, 0)
     job.section = 'TEST_JOB'
     job.chunk = 1
     job.member = "fc00"
     job.date = datetime.fromisoformat("2023-08-15T00:00:00")
+    job.platform = local
     as_conf = autosubmit_config(_EXPID, experiment_data=experiment_data)
     as_conf.experiment_data = as_conf.deep_normalize(as_conf.experiment_data)
     as_conf.experiment_data = as_conf.normalize_variables(as_conf.experiment_data, must_exists=True)
@@ -2139,21 +2241,17 @@ def test_update_parameters(autosubmit_config, experiment_data):
     as_conf.experiment_data = as_conf.parse_data_loops(as_conf.experiment_data)
 
     parameters = job.update_parameters(as_conf, set_attributes=True)
-    expected_current_only = {'CURRENT_ADDITIONAL_FILES': ['add.sh', 'add2.sh'], 'CURRENT_ARCH': 'DUMMY_PLATFORM',
-                             'CURRENT_BUDG': '',
-                             'CURRENT_CHECK': False, 'CURRENT_CHECK_WARNINGS': True,
-                             'CURRENT_DELETE_WHEN_EDGELESS': True,
-                             'CURRENT_DEPENDENCIES': {'TEST_SPLIT': {}}, 'CURRENT_EC_QUEUE': '',
-                             'CURRENT_EXCLUSIVITY': '',
-                             'CURRENT_EXTENDED_HEADER_PATH': 'bla', 'CURRENT_EXTENDED_TAILER_PATH': 'bla2',
-                             'CURRENT_FILE': 'test.sh', 'CURRENT_HOST': '', 'CURRENT_HYPERTHREADING': 'false',
-                             'CURRENT_LOGDIR': 't001/LOG_t001', 'CURRENT_METRIC_FOLDER': 't001/LOG_t001/test_job',
+    expected_current_only = {'CURRENT_ADDITIONAL_FILES': ['add.sh', 'add2.sh'], 'CURRENT_ARCH': 'local',
+                             'CURRENT_BUDG': '', 'CURRENT_CHECK': False, 'CURRENT_CHECK_WARNINGS': True,
+                             'CURRENT_DELETE_WHEN_EDGELESS': True, 'CURRENT_DEPENDENCIES': {'TEST_SPLIT': {}},
+                             'CURRENT_EC_QUEUE': '', 'CURRENT_EXCLUSIVITY': '', 'CURRENT_EXTENDED_HEADER_PATH': 'bla',
+                             'CURRENT_EXTENDED_TAILER_PATH': 'bla2', 'CURRENT_FILE': 'test.sh', 'CURRENT_HOST': '',
+                             'CURRENT_HYPERTHREADING': False, 'CURRENT_METRIC_FOLDER': f'{tmp_path.parent}/test_update_parameters0/scratch/t000/tmp/LOG_t000/test_job',
                              'CURRENT_PLATFORM': 'DUMMY_PLATFORM', 'CURRENT_PROJ': '', 'CURRENT_PROJ_DIR': '',
-                             'CURRENT_QUEUE': '',
-                             'CURRENT_RESERVATION': '', 'CURRENT_RETRIALS': 3, 'CURRENT_ROOTDIR': 't001',
-                             'CURRENT_RUNNING': 'chunk',
-                             'CURRENT_SCRATCH_DIR': '', 'CURRENT_TYPE': 'ps', 'CURRENT_USER': '', 'CURRENT_WRAPPER_TYPE': 'vertical',
-                             'CURRENT_WRAPPER_JOBS_IN_WRAPPER': 'TEST_JOB&TEST_SPLIT'}
+                             'CURRENT_QUEUE': '', 'CURRENT_RESERVATION': '', 'CURRENT_RETRIALS': 3,
+                             'CURRENT_ROOTDIR': str(local.root_dir), 'CURRENT_RUNNING': 'chunk', 'CURRENT_SCRATCH_DIR': '',
+                             'CURRENT_TYPE': 'ps', 'CURRENT_USER': '', 'CURRENT_WRAPPER_TYPE': 'vertical',
+                             'CURRENT_WRAPPER_JOBS_IN_WRAPPER': 'TEST_JOB&TEST_SPLIT', 'CURRENT_LOGDIR': str(local.files_path)}
     for key, value in parameters.items():
         if key.startswith("CURRENT_"):
             assert value == expected_current_only[key]
@@ -2258,19 +2356,18 @@ def test_update_status(create_jobs: list[Job], status: Status,
     assert job.status == status
 
 
-@pytest.mark.parametrize("show_logs,exists",
-                         [
-                             (True, True),
-                             (True, False),
-                             (False, True),
-                             (False, False)
-                         ], ids=[
-        "show_logs=True, exists=True",
-        "show_logs=True, exists=False",
-        "show_logs=False, exists=True",
-        "show_logs=False, exists=False"
-    ])
-def test_check_remote_log_exists(tmp_path, show_logs: bool, exists, autosubmit_config: 'AutosubmitConfigFactory', mocker):
+@pytest.mark.parametrize(
+    "exists",
+    [
+        True,
+        False,
+    ],
+    ids=[
+        "exists=True",
+        "exists=False",
+    ],
+)
+def test_check_remote_log_exists(tmp_path, exists, autosubmit_config: 'AutosubmitConfigFactory', mocker):
     platform = SlurmPlatform(expid='a000', name='slurm', config={'LOCAL_ROOT_DIR': str(tmp_path), 'LOCAL_ASLOG_DIR': 'logs'})
 
     job = Job('some', 'job_id', status=Status.WAITING, priority=0, loaded_data=None)
@@ -2289,7 +2386,7 @@ def test_check_remote_log_exists(tmp_path, show_logs: bool, exists, autosubmit_c
     job.platform = platform
     job.remote_logs = (str(platform.remote_log_dir / 'some.out'), str(platform.remote_log_dir / 'some.err'))
 
-    log = job.check_remote_log_exists(show_logs=show_logs)
+    log = job.check_remote_log_exists()
     if exists:
         assert log
     else:
@@ -2975,7 +3072,7 @@ def test_check_compressed_local_logs_detects_compressed(tmp_path, ext):
     """check_compressed_local_logs finds .gz and .xz variants."""
     job = Job("t000_test", 1, Status.WAITING, 0)
     job.expid = "t000"
-    job._tmp_path = str(tmp_path)
+    job._tmp_path = tmp_path
     log_dir = tmp_path / "LOG_t000"
     log_dir.mkdir(parents=True)
     log_file = log_dir / f"out_log{ext}"
