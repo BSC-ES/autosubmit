@@ -355,6 +355,7 @@ def test_clone_repository_force_backup_enabled_moves_aside(
     project_path = (
         Path(BasicConfig.LOCAL_ROOT_DIR) / as_conf.expid / BasicConfig.LOCAL_PROJ_DIR
     )
+    project_path.mkdir(parents=True, exist_ok=True)
 
     mocker.patch(
         "autosubmit.git.autosubmit_git.os.path.exists",
@@ -769,6 +770,7 @@ def test_clone_repository_clone_failure_restores_backup(autosubmit_config, mocke
     mocker.patch("autosubmit.git.autosubmit_git.time", return_value=123)
 
     project_path = Path(BasicConfig.LOCAL_ROOT_DIR) / _EXPID / BasicConfig.LOCAL_PROJ_DIR
+    project_path.mkdir(parents=True, exist_ok=True)
     backup_path = Path(BasicConfig.LOCAL_ROOT_DIR) / _EXPID / "proj_123"
 
     def check_output(command, shell):
@@ -882,6 +884,7 @@ def test_clone_repository_removes_backup_after_success(autosubmit_config, mocker
     mocker.patch("autosubmit.git.autosubmit_git.time", return_value=123)
 
     project_path = Path(BasicConfig.LOCAL_ROOT_DIR) / _EXPID / BasicConfig.LOCAL_PROJ_DIR
+    project_path.mkdir(parents=True, exist_ok=True)
     backup_path = Path(BasicConfig.LOCAL_ROOT_DIR) / _EXPID / "proj_123"
 
     def fake_exists(path):
@@ -1221,3 +1224,4 @@ def test_check_unpushed_changes_blank_unpushed_line(autosubmit_config, mocker, t
     )
 
     check_unpushed_changes(as_conf.expid, as_conf)
+
