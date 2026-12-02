@@ -64,7 +64,7 @@ def handle_start_time(start_time: str | None) -> None:
     try:
         target_date = _parse_start_time(start_time)
     except ValueError:
-        # TODO: Should be a custom exception, UserInputException, but we do not have the structure yet.
+        # TODO: Should be a custom exception, UserInputException, documented in issue #3158.
         raise AutosubmitCritical(
             "The string input provided as the starting time of your experiment must have the format 'H:M:S' or "
             f"'yyyy-mm-dd H:M:S'. Your input was '{start_time}'.",
