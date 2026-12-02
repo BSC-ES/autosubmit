@@ -254,7 +254,7 @@ def upsert_or_replace(
       so the replace statement is used.
 
     Use ``execute_upsert`` or ``execute_replace`` directly if you know the table structure
-    and its the same across backends.
+    and it is the same across backends.
 
     The statement is executed on the given connection but not committed, so the caller
     keeps control of the transaction.
