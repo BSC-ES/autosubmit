@@ -17,7 +17,9 @@
 
 """Unit tests for ``autosubmit.database.utils``."""
 
+import re
 from collections.abc import Callable, Iterator
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
@@ -29,9 +31,11 @@ from sqlalchemy import (
     String,
     Table,
     create_engine,
+    insert,
     select,
 )
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
 
 from autosubmit.database.utils import (
     batch_size_for,
@@ -134,28 +138,130 @@ def test_chunked_empty() -> None:
     assert list(chunked([], 3)) == []
 
 
-@pytest.mark.parametrize("func", [execute_upsert, execute_replace])
-def test_upsert_and_replace_empty_index_elements(func: Callable[..., int]) -> None:
-    """Upsert and replace require at least one key column."""
-    with pytest.raises(ValueError, match="at least one column"):
-        func(MagicMock(), KEYED_TABLE, {"id": 1, "name": "a", "value": "b"}, [])
-
-
-@pytest.mark.parametrize("func", [execute_upsert, execute_replace])
-def test_upsert_and_replace_missing_key_columns(func: Callable[..., int]) -> None:
-    """Upsert and replace require all key columns to be present in the values."""
-    with pytest.raises(ValueError, match="missing key columns"):
-        func(MagicMock(), KEYED_TABLE, {"name": "a", "value": "b"}, ["id"])
-
-
 def test_execute_upsert_rejects_unsupported_dialects() -> None:
     """Only dialects with upsert implementations are supported."""
     conn = MagicMock()
     conn.dialect.name = "random-dialect"
 
-
+    conn.execute.assert_not_called()
     with pytest.raises(ValueError, match="not implemented for dialect random-dialect"):
         execute_upsert(conn, KEYED_TABLE, {"id": 1, "name": "a", "value": "b"}, ["id"])
+
+
+def test_execute_replace_rolls_back_delete_on_error(sqlite_engine) -> None:
+    """If the delete succeeds but the insert fails, the delete is rolled back."""
+    with sqlite_engine.begin() as conn:
+        execute_replace(conn, UNKEYED_TABLE, {"id": 1, "name": "a", "value": "kept"}, ["id"])
+
+    with pytest.raises(IntegrityError):
+        with sqlite_engine.begin() as conn:
+            execute_replace(conn, UNKEYED_TABLE, {"id": 1, "name": None, "value": "new"}, ["id"])
+
+    with sqlite_engine.connect() as conn:
+        rows = conn.execute(select(UNKEYED_TABLE)).all()
+
+    assert [(row.id, row.name, row.value) for row in rows] == [(1, "a", "kept")]
+
+
+def test_execute_replace_collapses_duplicates(sqlite_engine) -> None:
+    """Rows duplicated are collapsed into a single row, winning the oldest one."""
+    with sqlite_engine.begin() as conn:
+        conn.execute(
+            insert(UNKEYED_TABLE),
+            [
+                {"id": 1, "name": "a", "value": "old-1"},
+                {"id": 1, "name": "a", "value": "old-2"},
+            ],
+        )
+        execute_replace(conn, UNKEYED_TABLE, {"id": 1, "name": "a", "value": "new"}, ["id"])
+
+    with sqlite_engine.connect() as conn:
+        rows = conn.execute(select(UNKEYED_TABLE)).all()
+
+    assert [(row.id, row.name, row.value) for row in rows] == [(1, "a", "new")]
+
+
+@pytest.mark.parametrize(
+    "func", [execute_upsert, execute_replace], ids=["upsert", "replace"]
+)
+@pytest.mark.parametrize(
+    "values,key_columns,match",
+    [
+        pytest.param(
+            {"id": 1, "name": "a", "value": "b"},
+            [],
+            "at least one column name",
+            id="empty key columns",
+        ),
+        pytest.param(
+            {"name": "a", "value": "b"},
+            ["id"],
+            "values is missing key columns",
+            id="missing key column in values",
+        ),
+        pytest.param(
+            {"id": 1, "name": "a", "value": "b", "other_id": 1},
+            ["other_id"],
+            re.escape("table keyed has no columns ['other_id']"),
+            id="key column of another table",
+        ),
+        pytest.param(
+            {"idd": 1, "name": "a", "value": "b"},
+            ["idd"],
+            re.escape("table keyed has no columns ['idd']"),
+            id="unknown key column",
+        ),
+        pytest.param(
+            {"id": 1, "name": "a", "value": "b"},
+            [1],
+            r"key_columns must be strings, got \[1\]",
+            id="non-string key column",
+        ),
+        pytest.param(
+            {"id": 1, "name": "a", "value": "b"},
+            ["id", "id"],
+            r"key_columns contains repeated names: \['id'\]",
+            id="repeated key column",
+        ),
+        pytest.param(
+            {"id": 1, "name": "a", "value": "b"},
+            "id",
+            r"key_columns must be a sequence, not a single string",
+            id="single key column",
+        ),
+        pytest.param(
+            {},
+            ["id"],
+            re.escape("values is missing key columns: ['id']"),
+            id="empty values",
+        ),
+        pytest.param(
+            {"id": 1, "name": "a", "valu": "b"},
+            ["id"],
+            re.escape("table keyed has no columns ['valu']"),
+            id="unknown value column",
+        ),
+        pytest.param(
+            {1: "a", "name": "a", "value": "b"},
+            [1],
+            r"values keys must be strings, got \[1\]",
+            id="non-string values key",
+        ),
+    ],
+)
+def test_upsert_and_replace_reject_invalid_arguments(
+    func: Callable[..., int],
+    values: dict[Any, Any],
+    key_columns: list[Any],
+    match: str,
+) -> None:
+    """Invalid values or key columns fail before executing any statement."""
+    conn = MagicMock()
+
+    with pytest.raises(ValueError, match=match):
+        func(conn, KEYED_TABLE, values, key_columns)
+
+    conn.execute.assert_not_called()
 
 
 def test_upsert_or_replace_uses_upsert_for_postgres() -> None:
