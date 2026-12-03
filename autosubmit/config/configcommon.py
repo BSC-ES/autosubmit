@@ -170,7 +170,6 @@ class AutosubmitConfig:
 
     def get_project_submodules_depth(self) -> list[int]:
         """Returns the max depth of the submodule at the moment of cloning.
-
         The default is -1 (no limit).
 
         :return: depth
@@ -687,14 +686,11 @@ class AutosubmitConfig:
         :param files: list or string of files
         :return: if files are written as str return a list of files
         """
-        if type(files) is str:
-            if "," in files:
-                files = files.split(",")
-            elif " " in files:
-                files = files.split(" ")
-            else:
-                files = [files]
-        return files
+        if isinstance(files, list):
+            return files
+        if files == "":
+            return [""]
+        return [part.strip() for part in re.split(r"[,\s]+", files.strip()) if part.strip()]
 
     def dict_replace_value(
         self, d: dict, old: str, new: str, index: int, section_names: list
@@ -725,7 +721,7 @@ class AutosubmitConfig:
         return data
 
     def load_config_file(
-        self, current_folder_data: dict, yaml_file: Path, load_misc=False
+        self, current_folder_data: dict, yaml_file: Path, load_misc: bool = False
     ) -> dict:
         """Load and parse YAML configuration files.
 
@@ -757,7 +753,7 @@ class AutosubmitConfig:
         return self.unify_conf(current_folder_data, new_file.data)
 
     # noinspection PyMethodMayBeStatic
-    def get_yaml_filenames_to_load(self, yaml_folder, ignore_minimal=False):
+    def get_yaml_filenames_to_load(self, yaml_folder, ignore_minimal: bool = False):
         """Get all yaml files in a folder and return a list with the filenames
 
         :param yaml_folder: folder to search for yaml files
@@ -786,7 +782,7 @@ class AutosubmitConfig:
                 filenames_to_load.append(str(yaml_file))
         return filenames_to_load
 
-    def load_config_folder(self, current_data, yaml_folder, ignore_minimal=False):
+    def load_config_folder(self, current_data, yaml_folder, ignore_minimal: bool = False) -> tuple[dict, dict]:
         """Load a config folder and return pre and post config
 
         :param current_data: current data to be updated
@@ -857,10 +853,12 @@ class AutosubmitConfig:
     def parse_data_loops(self, experiment_data):
         """This function, looks for the FOR keyword, to generates N amount of subsections of the same section.
         Looks for the "NAME" keyword, inside this FOR keyword to determine the name of the new sections
-        Experiment_data is the dictionary that contains all the sections, a subsection could be located at the root but also in a nested section
+        Experiment_data is the dictionary that contains all the sections, a subsection could be located at the root
+        but also in a nested section
 
         :param experiment_data: dictionary with all the sections
-        :return: Original experiment_data with the sections in the data_loops updated changing the FOR by multiple new sections
+        :return: Original experiment_data with the sections in the data_loops updated changing the FOR by multiple new
+            sections
         """
         while len(self.data_loops) > 0:
             loops = self.data_loops.pop().split(",")
@@ -2704,7 +2702,7 @@ class AutosubmitConfig:
         """
         return self.get_section(["EXPERIMENT", "CHUNKSIZEUNIT"])
 
-    def get_chunk_size(self, default=1) -> int:
+    def get_chunk_size(self, default: int = 1) -> int:
         """Chunk Size as defined in the expdef file.
 
         :return: Chunksize, 1 as default.
@@ -2714,52 +2712,58 @@ class AutosubmitConfig:
             return default
         return int(chunk_size)
 
-    def get_member_list(self, run_only=False) -> list:
-        """Returns members list from experiment's config file
+    @staticmethod
+    def _expand_member_range(prefix: str, member: str) -> list[str]:
+        """Expand a numerical member range, preserving zero padding."""
+        match = re.fullmatch(r"(\d+)-(\d+)", str(member).strip())
+        if not match:
+            if "-" in str(member):
+                raise ValueError(f"Invalid member range: {member}")
+            return [prefix + str(member)]
+        start_str, end_str = match.groups()
+        start, end = int(start_str), int(end_str)
+        if end < start:
+            raise ValueError(f"Invalid descending member range: {member}")
+        width = len(start_str)
+        return [prefix + str(number).zfill(width) for number in range(start, end + 1)]
 
-        :return: experiment's members
-        """
-        member_list: list = []
-        string = str(
-            self.get_section(["EXPERIMENT", "MEMBERS"], "")
-            if run_only is False
-            else self.get_section(["EXPERIMENT", "RUN_ONLY_MEMBERS"], "")
+    def get_member_list(self, run_only: bool = False) -> list[str]:
+        """Return the experiment's expanded member list."""
+        section = "RUN_ONLY_MEMBERS" if run_only else "MEMBERS"
+        raw_members = str(self.get_section(["EXPERIMENT", section], ""))
+        if raw_members == "":
+            return []
+        members = raw_members.strip()
+        if not members:
+            return []
+        if not members.startswith("["):
+            members = f"[{members}]"
+        parsed_members = (
+            nested_expr("[", "]").parse_string(members, parse_all=True).as_list()
         )
-        if not string:
-            return member_list
-        elif not string.startswith("["):
-            string = f"[{string}]"
-        split_string = nested_expr("[", "]").parse_string(string).asList()
-        string_member = None
-        for split in split_string[0]:
-            if type(split) is list:
-                for split_in in split:
-                    if split_in.find("-") != -1:
-                        split_numbers = split_in.split("-")
-                        for count in range(
-                            int(split_numbers[0]), int(split_numbers[1]) + 1
-                        ):
-                            member_list.append(
-                                string_member + str(count).zfill(len(split_numbers[0]))
-                            )
-                    else:
-                        member_list.append(string_member + split_in)
-                string_member = None
+        result = []
+        prefix = None
+        for item in parsed_members[0]:
+            if isinstance(item, list):
+                if prefix is None:
+                    raise ValueError(f"Invalid member expression: {members}")
+                for member in item:
+                    result.extend(self._expand_member_range(prefix, member))
+                prefix = None
             else:
-                if string_member is not None and len(str(string_member)) > 0:
-                    member_list.append(string_member)
-                string_member = split
-        if string_member is not None and len(str(string_member)) > 0:
-            member_list.append(string_member)
-        return member_list
+                if prefix:
+                    result.append(prefix)
+                prefix = str(item).strip()
+        if prefix:
+            result.append(prefix)
+        return result
 
-    def get_rerun(self) -> bool:
+    def get_rerun(self) -> str:
         """Returns startdates list from experiment's config file
 
         :return: rerun value
         """
-
-        return str(self.get_section(["RERUN", "RERUN"])).lower()
+        return str(self.get_section(['RERUN', 'RERUN'])).lower()
 
     def get_platform(self) -> str:
         """Returns main platforms from experiment's config file
@@ -2877,7 +2881,7 @@ class AutosubmitConfig:
         """
         return int(self.get_section(["CONFIG", "SAFETYSLEEPTIME"], 10))
 
-    def set_safetysleeptime(self, sleep_time: int) -> int:
+    def set_safetysleeptime(self, sleep_time: int) -> None:
         """Sets the safety sleep time in the config file.
 
         :param sleep_time: value to set
@@ -2924,7 +2928,7 @@ class AutosubmitConfig:
             )
         return None
 
-    def get_wrapper_policy(self, wrapper=None) -> str:
+    def get_wrapper_policy(self, wrapper: dict | None = None) -> str:
         """Returns what kind of policy (flexible, strict, mixed ) the user has configured in the autosubmit's config.
 
         :return: wrapper type (or none)
@@ -2942,7 +2946,7 @@ class AutosubmitConfig:
         """
         return self.experiment_data.get("WRAPPERS", {})
 
-    def get_wrapper_jobs(self, wrapper=None) -> str:
+    def get_wrapper_jobs(self, wrapper: dict | None=None) -> str:
         """Returns the jobs that should be wrapped, configured in the autosubmit's config.
 
         :return: expression (or none)
@@ -2956,7 +2960,7 @@ class AutosubmitConfig:
         )
 
     # noinspection PyMethodMayBeStatic
-    def get_extensible_wallclock(self, wrapper: dict | None = None) -> int:
+    def get_extensible_wallclock(self, wrapper: dict | None=None) -> int:
         """Gets extend_wallclock for the given wrapper.
 
         :param wrapper: wrapper
@@ -2966,7 +2970,7 @@ class AutosubmitConfig:
             wrapper = {}
         return int(wrapper.get("EXTEND_WALLCLOCK", 0))
 
-    def get_wrapper_queue(self, wrapper=None) -> str:
+    def get_wrapper_queue(self, wrapper: dict | None = None) -> str:
         """Returns the wrapper queue if not defined, will be the one of the first job wrapped.
 
         :return: expression (or none)
@@ -2977,7 +2981,7 @@ class AutosubmitConfig:
             "QUEUE", self.experiment_data.get("WRAPPERS", {}).get("QUEUE", "")
         )
 
-    def get_wrapper_partition(self, wrapper=None) -> str:
+    def get_wrapper_partition(self, wrapper: dict | None = None) -> str:
         """Returns the wrapper queue if not defined, will be the one of the first job wrapped.
 
         :return: expression (or none)
@@ -3002,11 +3006,11 @@ class AutosubmitConfig:
     def get_wrapper_check_time(self) -> int:
         """Returns time to check the status of jobs in the wrapper.
 
-        :return: wrapper check time
-        """
+         :return: wrapper check time
+         """
         return self.experiment_data.get("WRAPPERS", {}).get("CHECK_TIME_WRAPPER", 0)
 
-    def get_wrapper_machinefiles(self, wrapper=None) -> str:
+    def get_wrapper_machinefiles(self, wrapper: dict | None = None) -> str:
         """Returns the strategy for creating the machinefiles in wrapper jobs.
 
         :return: machinefiles function to use
@@ -3106,7 +3110,7 @@ class AutosubmitConfig:
                     os.chmod(f_name, 0o750)
 
     @staticmethod
-    def get_parser(parser_factory, file_path: Path) -> YAMLParser:
+    def get_parser(parser_factory: YAMLParserFactory, file_path: Path) -> 'YAMLParser':
         """Gets parser for the given file.
 
         :param parser_factory:
@@ -3148,7 +3152,7 @@ class AutosubmitConfig:
                 )
         return parser
 
-    def calculate_auto_splits(self):
+    def calculate_auto_splits(self) -> None:
         """Calculate automatic splits for chunked jobs.
         Takes the "auto" value in the "SPLITS" key of chunked jobs and replaces it by a dict containing the number of splits by each month
         """
@@ -3203,7 +3207,6 @@ class AutosubmitConfig:
 
     def check_files_loaded(self) -> str:
         """Returns the contents of all loaded configuration files, with a header indicating the file name.
-
         :return: contents of all loaded configuration files
         """
         self.reload(True)
