@@ -206,6 +206,10 @@ Follow `.github/PULL_REQUEST_TEMPLATE.md`. A PR that ignores it can be closed.
 
 End every task with:
 
+- **AI disclosure:** a plain statement that the changes were made by an AI
+  agent, naming the tool and model if known. When you draft a commit message
+  or PR description, include the same statement there; the human who submits
+  the PR stays responsible for reviewing it.
 - **Changes:** what you changed and the files affected.
 - **Checks run:** each exact command and its actual result (passed, failed,
   errored). A test passed only if it ran to completion and passed.
