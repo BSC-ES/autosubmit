@@ -19,6 +19,7 @@
 
 import time
 from contextlib import nullcontext as does_not_raise
+from getpass import getuser
 from os import R_OK, W_OK
 from typing import TYPE_CHECKING
 
@@ -38,7 +39,7 @@ from autosubmit.job.job_common import Status
 from autosubmit.job.job_list import JobList, load_job_list
 from autosubmit.job.job_utils import check_wrappers
 from autosubmit.job.manage import set_status
-from autosubmit.log.log import Log
+from autosubmit.log.log import AutosubmitCritical, Log
 from autosubmit.platforms.platform import Platform
 from autosubmit.scheduler import Scheduler
 
@@ -583,6 +584,61 @@ def test_prepare_run_returns_tuple_with_recover(autosubmit_exp):
     assert recover is True
 
 
+def test_prepare_run_recover_sets_run_id_for_wrappers(autosubmit_exp, mocker):
+    """Recovery loads the last run id before loading the wrappers.
+
+    Wrappers are loaded with the run id, so recovery must set it from the last
+    completed run instead of opening a new one.
+    """
+    experiment_data = {
+        "DEFAULT": {"HPCARCH": "TEST_SLURM"},
+        "PLATFORMS": {
+            "TEST_SLURM": {
+                "TYPE": "slurm",
+                "ADD_PROJECT_TO_HOST": "False",
+                "HOST": "127.0.0.1",
+                "MAX_WALLCLOCK": "48:00",
+                "PROJECT": "group",
+                "QUEUE": "gp_debug",
+                "SCRATCH_DIR": "/tmp/scratch",
+                "TEMP_DIR": "",
+                "USER": getuser(),
+                "PROCESSORS": "1",
+                "MAX_PROCESSORS": "128",
+                "PROCESSORS_PER_NODE": "128",
+            },
+        },
+        "WRAPPERS": {
+            "SIMPLE_WRAPPER": {
+                "TYPE": "vertical",
+                "JOBS_IN_WRAPPER": "SIM",
+                "MAX_WRAPPED_V": 4,
+                "MIN_WRAPPED_V": 2,
+            },
+        },
+    }
+    exp = autosubmit_exp(
+        experiment_data=experiment_data,
+        include_jobs=True,
+        create=True,
+    )
+    mocker.patch("autosubmit.workflow.manage.get_last_run_id", return_value=7)
+
+    (
+        job_list,
+        _submitter,
+        exp_history,
+        _host,
+        _as_conf,
+        _platforms_to_test,
+        recover,
+    ) = _prepare_run(exp.expid, check_scripts=False, recover=True)
+
+    assert recover is True
+    assert exp_history is None
+    assert job_list.run_id == 7
+
+
 def test_stop_sets_exit_flag(autosubmit_exp, mocker):
     """Test that ``stop`` sets the scheduler exit flag."""
     exp = autosubmit_exp()
@@ -670,3 +726,15 @@ def test_set_status_with_detail(autosubmit_exp):
     )
 
     assert result is True
+
+
+def test_infinite_loop_dynamic_variable(autosubmit_exp):
+    with pytest.raises(AutosubmitCritical) as ac:
+        autosubmit_exp(experiment_data={
+            'JOBS': {
+                'JOB': {
+                    'FDB_COPY_BIN': "%CURRENT_FDB_COPY_BIN%/fdb-copy",
+                }
+            }
+        })
+    assert "Dynamic variable FDB_COPY_BIN causing infinite recursion during evaluation of the element %CURRENT_FDB_COPY_BIN%/fdb-copy" == str(ac.value.message)

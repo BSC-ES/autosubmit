@@ -16,9 +16,9 @@
 # along with Autosubmit.  If not, see <http://www.gnu.org/licenses/>.
 
 import pytest
-from portalocker.exceptions import BaseLockException
 
-from autosubmit.log.log import AutosubmitCritical, AutosubmitError
+from autosubmit.exceptions import ExperimentAlreadyLockedException
+from autosubmit.log.log import AutosubmitCritical, AutosubmitError, AutosubmitUserError
 from autosubmit.scripts._args import exit_from_error
 
 
@@ -50,7 +50,7 @@ _TEST_EXCEPTION.trace = "a trace"
     "exception,expected_code,critical_calls",
     [
         (ValueError(), 7000, 2),
-        (BaseLockException(), 1, 1),
+        (ExperimentAlreadyLockedException(), 1, 1),
         (AutosubmitCritical(), 7000, 2),
         (_TEST_EXCEPTION, 7000, 3),
         (AutosubmitError(), 6000, 2),
@@ -75,3 +75,16 @@ def test_exit_from_error(
 
     assert result == expected_code
     assert mocked_log.critical.call_count == critical_calls
+
+
+def test_exit_from_error_logs_user_error_traceback_only_at_debug(mocker):
+    mocked_log = mocker.patch("autosubmit.scripts._args.Log")
+
+    try:
+        raise AutosubmitUserError("Job not found", 7011)
+    except AutosubmitUserError as error:
+        assert exit_from_error(error) == 7011
+
+    mocked_log.critical.assert_called_once_with("Job not found [eCode=7011]")
+    mocked_log.debug.assert_called_once()
+    assert "Traceback" in mocked_log.debug.call_args.args[0]
