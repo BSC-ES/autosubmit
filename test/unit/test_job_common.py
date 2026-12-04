@@ -83,11 +83,15 @@ def test_parse_output_number(number, result):
         (None, None),
         ('', None),
         ('not-a-time', None),
+        ('07:30garbage', None),
+        ('07:30:15 minutes', None),
+        ('07:30:', None),
         (10, None),
     ],
     ids=[
         'hh-mm', 'hh-mm-ss', 'zero', 'zero-with-seconds', 'single-digit-hours',
-        'none', 'empty', 'unparseable', 'not-a-string'
+        'none', 'empty', 'unparseable', 'trailing-text', 'trailing-unit',
+        'incomplete-seconds', 'not-a-string'
     ]
 )
 def test_wallclock_to_seconds(wallclock, expected):
@@ -103,11 +107,13 @@ def test_wallclock_to_seconds(wallclock, expected):
         (['00:00', '00:00'], '24:00', 0, 86400),
         (['00:00', ''], None, 120, 120),
         (['00:10', 'bad'], '02:00', 0, 7200),
+        (['00:10', '07:30garbage'], '02:00', 0, 7200),
         ([], None, 45, 45),
     ],
     ids=[
         'longest-wins', 'minutes', 'platform-max-fallback', 'no-platform-all-fallback',
-        'unparseable-entry-falls-back-to-platform', 'empty-collection-uses-fallback'
+        'unparseable-entry-falls-back-to-platform', 'trailing-text-falls-back-to-platform',
+        'empty-collection-uses-fallback'
     ]
 )
 def test_max_wallclock_seconds(wallclocks, platform_max_wallclock, fallback, expected):
