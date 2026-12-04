@@ -42,7 +42,7 @@ def wallclock_to_seconds(wallclock: str | None) -> int | None:
     """
     if not wallclock or not isinstance(wallclock, str):
         return None
-    match = _WALLCLOCK_RE.match(wallclock)
+    match = _WALLCLOCK_RE.fullmatch(wallclock)
     if not match:
         return None
     parts = match.groupdict()
