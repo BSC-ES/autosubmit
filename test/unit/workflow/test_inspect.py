@@ -51,7 +51,7 @@ def test_inspect_lock_behavior(
         patch(
             "autosubmit.workflow.manage.generate_scripts_andor_wrappers",
         ) as generate_scripts,
-        patch("autosubmit.workflow.manage.os.system"),
+        patch("autosubmit.workflow.manage.os.system") as system,
         patch("autosubmit.workflow.manage.signal.signal"),
     ):
         # Act
@@ -68,6 +68,7 @@ def test_inspect_lock_behavior(
         )
 
     # Assert
+    system.assert_not_called()
     job_list.clear_wrappers_db.assert_called()
 
     expected_jobs = (
