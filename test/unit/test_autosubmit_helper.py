@@ -1,4 +1,4 @@
-# Copyright 2015-2025 Earth Sciences Department, BSC-CNS
+# Copyright 2015-2026 Earth Sciences Department, BSC-CNS
 #
 # This file is part of Autosubmit.
 #
@@ -19,37 +19,114 @@
 
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 
 import autosubmit.helpers.autosubmit_helper as helper
 from autosubmit.log.log import AutosubmitCritical
 
-_EXPID = 't000'
+_EXPID = "t000"
+
+FROZEN_NOW = datetime.fromisoformat("2020-01-01 03:59:00")
+"""Without timezone on purpose, since `handle_start_time` only accepts this format."""
+
+
+@pytest.fixture
+def frozen_clock(mocker):
+    """Freeze the clock to a specific time. Only advance the clock when the test calls ``sleep``."""
+    clock = {"now": FROZEN_NOW}
+
+    class FrozenDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock["now"]
+
+    mocker.patch.object(helper, "datetime", SimpleNamespace(datetime=FrozenDatetime))
+
+    def advance(seconds):
+        clock["now"] += timedelta(seconds=seconds)
+
+    sleep = mocker.patch.object(helper, "sleep", side_effect=advance)
+    return SimpleNamespace(sleep=sleep, clock=clock)
+
+
+def test_handle_start_time_without_value(frozen_clock, mocker):
+    """If no start time is provided, the function should return immediately."""
+    critical = mocker.patch.object(helper.Log, "critical")
+
+    helper.handle_start_time(None)
+    helper.handle_start_time("")
+
+    frozen_clock.sleep.assert_not_called()
+    critical.assert_not_called()
 
 
 @pytest.mark.parametrize(
-    'time',
+    "start_time",
     [
-        '04-00-00',
-        '04:00:00',
-        '2020:01:01 04:00:00',
-        '2020-01-01 04:00:00',
-        datetime.now() + timedelta(seconds=5),
+        "04-00-00",
+        "2020:01:01 04:00:00",
+        "invalid-date",
+        2020,
     ],
     ids=[
-        'wrong format hours',
-        'right format hours',
-        'fulldate wrong format',
-        'fulldate right format',
-        'execute in 5 seconds'
-    ]
+        "wrong hours separator",
+        "wrong date separator",
+        "not a date",
+        "not a string",
+    ],
 )
-def test_handle_start_time(time):
-    """Test the function handle_start_time inside autosubmit_helper."""
-    if not isinstance(time, str):
-        time = time.strftime("%Y-%m-%d %H:%M:%S")
-    assert helper.handle_start_time(time) is None
+def test_handle_start_time_rejects_invalid_formats(frozen_clock, start_time):
+    """If an invalid start time is provided, the function should raise an exception."""
+    with pytest.raises(AutosubmitCritical) as error:
+        helper.handle_start_time(start_time)
+
+    assert error.value.code == 7011
+    frozen_clock.sleep.assert_not_called()
+
+
+def test_handle_start_time_only_warns_in_the_past(frozen_clock, mocker):
+    """A time in the past is reported as skipped, not wait."""
+    critical = mocker.patch.object(helper.Log, "critical")
+
+    helper.handle_start_time("2020-01-01 03:58:00")
+
+    frozen_clock.sleep.assert_not_called()
+    critical.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "start_time",
+    [
+        "04:00:00",
+        "2020-01-01 04:00:00",
+    ],
+    ids=[
+        "time only",
+        "full date and time",
+    ],
+)
+def test_handle_start_time_waits_until_target(frozen_clock, mocker, start_time):
+    """A time in the future is waited for, with a sleep every second."""
+    critical = mocker.patch.object(helper.Log, "critical")
+
+    helper.handle_start_time(start_time)
+
+    frozen_clock.sleep.assert_called()
+    assert frozen_clock.clock["now"] == datetime.fromisoformat("2020-01-01 04:00:00")
+    critical.assert_not_called()
+
+
+def test_handle_start_time_now(frozen_clock, mocker):
+    """A time equal to now is not waited for."""
+    critical = mocker.patch.object(helper.Log, "critical")
+
+    helper.handle_start_time("2020-01-01 03:59:00")
+
+    frozen_clock.sleep.assert_not_called()
+    critical.assert_not_called()
+    assert frozen_clock.clock["now"] == FROZEN_NOW
 
 
 @pytest.mark.parametrize(
@@ -90,7 +167,6 @@ def test_get_allowed_members(
     else:
         with pytest.raises(result):
             helper.get_allowed_members(ids, as_config)
-
 
 
 @pytest.mark.parametrize(
