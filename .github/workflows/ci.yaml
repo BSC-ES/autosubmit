@@ -1,9 +1,6 @@
 name: CI
 
 on:
-  workflow_run:
-    workflows: [Lint]
-    types: [completed]
   pull_request:
   workflow_dispatch:
   push:
@@ -33,6 +30,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -81,6 +80,16 @@ jobs:
           coverage report
           coverage xml
 
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
+
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
         with:
@@ -113,6 +122,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -173,6 +184,16 @@ jobs:
           coverage report
           coverage xml
 
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
+
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
         with:
@@ -205,6 +226,16 @@ jobs:
           # Write the value to the GH Actions step output, so other steps can use it.
           echo "logs_found=$logs_found" >> $GITHUB_OUTPUT
 
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
+
       - name: Upload logs to GitHub
         if: failure() && steps.tar_logs.outputs.logs_found == 'true'
         uses: actions/upload-artifact@master
@@ -229,6 +260,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -270,6 +303,16 @@ jobs:
           fi
           coverage report
           coverage xml
+
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
 
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
@@ -334,6 +377,16 @@ jobs:
           coverage report
           coverage xml
 
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
+
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
         with:
@@ -357,6 +410,16 @@ jobs:
 
           # Write the value to the GH Actions step output, so other steps can use it.
           echo "logs_found=$logs_found" >> $GITHUB_OUTPUT
+
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
 
       - name: Upload logs to GitHub
         if: failure() && steps.tar_logs.outputs.logs_found == 'true'
@@ -382,6 +445,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -422,6 +487,16 @@ jobs:
           coverage report
           coverage xml
 
+      - name: Inspect downloaded coverage reports
+        run: |
+          echo "Coverage reports found:"
+
+          find . -type f -name "coverage.xml" -print
+
+          echo ""
+          echo "Number of coverage reports:"
+          find . -type f -name "coverage.xml" | wc -l
+
       - name: Upload coverage artifact
         uses: actions/upload-artifact@v7
         with:
@@ -442,6 +517,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Set up Python
         uses: actions/setup-python@v7
@@ -460,6 +537,7 @@ jobs:
 
 
   coverage:
+    if: always()
     needs: [test-unit, test-integration, test-regression, test-slurm, test-docs]
     runs-on: ubuntu-latest
     timeout-minutes: 2
