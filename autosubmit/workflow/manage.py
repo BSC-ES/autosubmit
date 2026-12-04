@@ -139,9 +139,6 @@ def _prepare_run(
                 7014,
                 str(e),
             )
-        os.system("clear")
-        # Report the ignored trigger now that the console has been cleared, so the
-        # warning is not wiped by ``clear`` above.
         if ignored_start_after:
             Log.warning(
                 f"Experiment {ignored_start_after} does not exist. Ignoring the start_after trigger."
@@ -1245,7 +1242,6 @@ def inspect(
     exp_path = Path(BasicConfig.LOCAL_ROOT_DIR) / expid
     tmp_path = exp_path / BasicConfig.LOCAL_TMP_DIR
     Log.info("Starting inspect command")
-    os.system("clear")
     signal.signal(signal.SIGINT, _signal_handler)
     as_conf = load_config(expid)
     as_conf.check_conf_files(True)
