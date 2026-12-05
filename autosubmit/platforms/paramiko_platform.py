@@ -116,6 +116,13 @@ def _load_ssh_config(ssh_config_path: Path) -> paramiko.SSHConfig:
     return ssh_config
 
 
+def _select_ssh_host(host_list: str, reconnect: bool) -> str:
+    """Select one hostname from a comma-separated list."""
+    hosts = host_list.split(",")
+    host = random.choice(hosts[1:]) if reconnect and len(hosts) > 1 else hosts[0]
+    return host.strip()
+
+
 def _get_user_config_file(
         is_current_real_user_owner: bool,
         as_env_ssh_config_path: str | None,
@@ -519,18 +526,12 @@ class ParamikoPlatform(Platform):
 
             self._ssh = _create_ssh_client()
 
-            self._host_config = self._ssh_config.lookup(self.host)
-            if self._host_config is not None and "," in self._host_config["hostname"]:
-                if reconnect:
-                    self._host_config["hostname"] = random.choice(
-                        self._host_config["hostname"].split(",")[1:]
-                    )
-                else:
-                    self._host_config["hostname"] = self._host_config["hostname"].split(
-                        ","
-                    )[0]
-            if "identityfile" in self._host_config:
-                self._host_config_id = self._host_config["identityfile"]
+            host = _select_ssh_host(self.host, reconnect)
+            self._host_config = self._ssh_config.lookup(host)
+            hostname = self._host_config["hostname"]
+            if "," in hostname:
+                self._host_config["hostname"] = _select_ssh_host(hostname, reconnect)
+            self._host_config_id = self._host_config.get("identityfile")
             port = int(self._host_config.get("port", 22))
             if not self.two_factor_auth:
                 # Agent Auth

@@ -1120,6 +1120,71 @@ def test_resolve_stat_status(
 
 
 @pytest.mark.parametrize(
+    "hosts, reconnect, hostname, port, identity",
+    [
+        ("login-a", False, "node-a.example", 2201, ["test-key-a"]),
+        ("login-a, login-b", False, "node-a.example", 2201, ["test-key-a"]),
+        ("login-a, login-b", True, "node-b.example", 2202, None),
+        ("192.0.2.1,192.0.2.2", True, "192.0.2.2", 22, None),
+        ("legacy-list", False, "legacy-a.example", 2203, None),
+        ("legacy-list", True, "legacy-b.example", 2203, None),
+    ],
+    ids=[
+        "single-alias", "first-alias", "retry-alias", "direct-address",
+        "resolved-list-first", "resolved-list-retry",
+    ],
+)
+def test_connect_resolves_selected_host(
+    paramiko_platform, tmp_path, mocker, hosts, reconnect, hostname, port, identity
+):
+    ssh_config_path = tmp_path / "ssh_config"
+    ssh_config_path.write_text(
+        "Host login-a\n"
+        "    HostName node-a.example\n"
+        "    Port 2201\n"
+        "    IdentityFile test-key-a\n"
+        "Host login-b\n"
+        "    HostName node-b.example\n"
+        "    Port 2202\n"
+        "Host legacy-list\n"
+        "    HostName legacy-a.example,legacy-b.example\n"
+        "    Port 2203\n",
+        encoding="utf-8",
+    )
+    ssh_client = mocker.MagicMock()
+    mocker.patch(
+        "autosubmit.platforms.paramiko_platform._get_user_config_file",
+        return_value=ssh_config_path,
+    )
+    mocker.patch(
+        "autosubmit.platforms.paramiko_platform._create_ssh_client",
+        return_value=ssh_client,
+    )
+    mocker.patch.object(paramiko.SFTPClient, "from_transport")
+
+    platform = paramiko_platform
+    platform.user = "test-user"
+    platform.two_factor_auth = False
+    mocker.patch.object(platform, "_init_local_x11_display")
+    mocker.patch.object(platform, "agent_auth", return_value=False)
+
+    platform.host = hosts
+    if reconnect:
+        platform.connect(None, log_recovery_process=True)
+        ssh_client.connect.reset_mock()
+    platform.connect(None, reconnect=reconnect, log_recovery_process=True)
+
+    ssh_client.connect.assert_called_once_with(
+        hostname,
+        port,
+        username="test-user",
+        key_filename=identity,
+        timeout=60,
+        banner_timeout=60,
+    )
+
+
+@pytest.mark.parametrize(
     "configured_timeout",
     [None, 300],
     ids=["default-180", "configured-300"],
