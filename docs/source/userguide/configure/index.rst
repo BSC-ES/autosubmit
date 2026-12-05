@@ -419,7 +419,8 @@ This will create a platform named ``new_platform``. The options specified are al
     * - ``TYPE``
       - Queue type for the platform. Options supported are PS, ecaccess and SLURM.
     * - ``HOST``
-      - Hostname of the platform.
+      - Hostname of the platform. For SSH platforms, use a hostname or an alias from the SSH configuration.
+        Separate multiple entries with commas. Autosubmit uses the SSH configuration for the selected entry.
     * - ``PROJECT``
       - Project for the machine scheduler.
     * - ``USER``
