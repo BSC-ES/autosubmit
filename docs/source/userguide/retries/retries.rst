@@ -178,16 +178,21 @@ the remote platform, and when Autosubmit **executes** a command.
 When Autosubmit **connects** to a remote platform, it will use the ``host``
 value of the platform configuration. This value can contain a single
 host name, or a list of host names using commas (``,``) as separators.
+Each entry can be a host name, an IP address, or an alias defined with a
+``Host`` block in your SSH config (``~/.ssh/config``). Every entry is looked
+up in the SSH config on its own, so ``HOST: lumi-cluster1,lumi-cluster2``
+uses the ``HostName``, ``Port`` and other settings of each alias.
 
 Right now Autosubmit has a hard-coded number of retries for connecting
 to remote platforms. It will try to connect to the platform, without
-interval, **retrying connecting twice** (``2``). It will write to logs in
-``INFO`` and ``WARNING`` levels information about the retries, like
-whether it is retrying to connect, and what is the current retry number.
+interval, making as many attempts as there are hosts, and at least two.
+It will write to logs in ``INFO`` and ``WARNING`` levels information about
+the retries, like whether it is retrying to connect, and what is the current
+retry number.
 
-When multiple hosts are given as a comma-separated list, the first connection
-attempt uses the first host in the list. If it fails, the single retry picks
-at random from the remaining hosts, excluding the one that just failed.
+When multiple hosts are given as a comma-separated list, Autosubmit tries
+them in the order given, one per attempt. A single host is tried twice. If
+every attempt fails, the error reported includes the last connection error.
 
 For **executing** commands on remote platforms, Autosubmit uses another
 hard-coded value of ``3`` retries, without interval between each retry.
