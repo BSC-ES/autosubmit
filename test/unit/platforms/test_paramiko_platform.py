@@ -1347,3 +1347,103 @@ def test_reset_transport_failures(paramiko_platform):
     platform._reset_transport_failures()
 
     assert platform._consecutive_transport_failures == 0
+
+
+_MULTIHOST_SSH_CONFIG = """
+Host lumi-cluster1
+    HostName 10.0.0.1
+    Port 2201
+
+Host lumi-cluster2
+    HostName 10.0.0.2
+    Port 2202
+"""
+
+
+def _prepare_multihost_connect(platform, mocker, host):
+    """Mock everything ``connect`` needs except the SSH config, which is parsed for real."""
+    platform.host = host
+    platform.user = "user"
+    platform.two_factor_auth = False
+    ssh_client = mocker.MagicMock()
+    mocker.patch("autosubmit.platforms.paramiko_platform._get_user_config_file", return_value=None)
+    mocker.patch(
+        "autosubmit.platforms.paramiko_platform._load_ssh_config",
+        return_value=paramiko.SSHConfig.from_text(_MULTIHOST_SSH_CONFIG),
+    )
+    mocker.patch("autosubmit.platforms.paramiko_platform._create_ssh_client", return_value=ssh_client)
+    mocker.patch.object(platform, "_init_local_x11_display")
+    mocker.patch.object(platform, "agent_auth", return_value=False)
+    mocker.patch.object(paramiko.SFTPClient, "from_transport", return_value=mocker.MagicMock())
+    mocker.patch.object(platform, "spawn_log_retrieval_process")
+    return ssh_client
+
+
+@pytest.mark.parametrize(
+    "host, connect_kwargs, expected_hostname, expected_port",
+    [
+        ("lumi-cluster1,lumi-cluster2", {}, "10.0.0.1", 2201),
+        ("lumi-cluster1,lumi-cluster2", {"reconnect": True}, "10.0.0.2", 2202),
+        ("lumi-cluster1, lumi-cluster2", {"host_index": 1}, "10.0.0.2", 2202),
+        ("lumi-cluster1,lumi-cluster2", {"host_index": 2}, "10.0.0.1", 2201),
+        ("lumi-cluster2", {}, "10.0.0.2", 2202),
+        ("10.0.0.9,lumi-cluster2", {}, "10.0.0.9", 22),
+    ],
+    ids=["first", "reconnect-second", "index-with-space", "index-wraps", "single-alias", "ip-not-in-config"],
+)
+def test_connect_resolves_each_host_against_ssh_config(
+        paramiko_platform, mocker, host, connect_kwargs, expected_hostname, expected_port
+):
+    """Every entry of a comma-separated HOST matches its own ``Host`` block (#3392)."""
+    ssh_client = _prepare_multihost_connect(paramiko_platform, mocker, host)
+
+    paramiko_platform.connect(None, **connect_kwargs)
+
+    assert paramiko_platform.connected is True
+    args, _ = ssh_client.connect.call_args
+    assert args[:2] == (expected_hostname, expected_port)
+
+
+def test_restore_connection_tries_hosts_in_order(paramiko_platform, mocker):
+    """Every host is tried once, in order, before giving up (#3392)."""
+    paramiko_platform.host = "h1,h2,h3"
+    mocker.patch.object(paramiko_platform, "reset")
+    connect = mocker.patch.object(paramiko_platform, "connect", side_effect=paramiko.SSHException("boom"))
+
+    with pytest.raises(AutosubmitError) as cm:
+        paramiko_platform.restore_connection(None)
+
+    assert [c.kwargs["host_index"] for c in connect.call_args_list] == [0, 1, 2]
+    assert "boom" in cm.value.trace
+
+
+def test_restore_connection_retries_first_host_after_second_fails(paramiko_platform, mocker):
+    """With two hosts, the first is retried after the second fails, instead of never again."""
+    paramiko_platform.host = "h1,h2"
+    mocker.patch.object(paramiko_platform, "reset")
+    seen = []
+
+    def fake_connect(_as_conf, reconnect=False, log_recovery_process=False, host_index=None):
+        seen.append(host_index)
+        if len(seen) < 2:
+            raise paramiko.SSHException("down")
+        paramiko_platform.connected = True
+
+    paramiko_platform.connected = False
+    mocker.patch.object(paramiko_platform, "connect", side_effect=fake_connect)
+
+    paramiko_platform.restore_connection(None)
+
+    assert seen == [0, 1]
+    assert paramiko_platform.connected is True
+
+
+def test_restore_connection_single_host_is_tried_twice(paramiko_platform, mocker):
+    paramiko_platform.host = "h1"
+    mocker.patch.object(paramiko_platform, "reset")
+    connect = mocker.patch.object(paramiko_platform, "connect", side_effect=paramiko.SSHException("down"))
+
+    with pytest.raises(AutosubmitError):
+        paramiko_platform.restore_connection(None)
+
+    assert [c.kwargs["host_index"] for c in connect.call_args_list] == [0, 1]
