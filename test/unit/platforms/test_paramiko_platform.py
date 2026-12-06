@@ -1194,6 +1194,36 @@ def test_connect_sets_ssh_keepalive(paramiko_platform, mocker, configured_keepal
     transport.set_keepalive.assert_called_once_with(expected)
 
 
+def test_connect_resolves_first_host_alias(paramiko_platform, mocker, tmp_path):
+    """connect() resolves a comma-separated HOST entry through the SSH config alias."""
+    ssh_config_file = tmp_path / "ssh_config"
+    ssh_config_file.write_text(
+        "Host lumi-cluster1\n"
+        "    HostName 10.0.0.1\n"
+        "    Port 2222\n"
+        "Host lumi-cluster2\n"
+        "    HostName 10.0.0.2\n"
+    )
+    platform = paramiko_platform
+    platform.host = "lumi-cluster1,lumi-cluster2"
+    platform.user = "user"
+    platform.two_factor_auth = False
+
+    ssh_client = mocker.MagicMock()
+    ssh_client.get_transport.return_value = mocker.MagicMock()
+    mocker.patch("autosubmit.platforms.paramiko_platform._get_user_config_file", return_value=ssh_config_file)
+    mocker.patch("autosubmit.platforms.paramiko_platform._create_ssh_client", return_value=ssh_client)
+    mocker.patch.object(platform, "_init_local_x11_display")
+    agent_auth = mocker.patch.object(platform, "agent_auth", return_value=True)
+    mocker.patch.object(paramiko.SFTPClient, "from_transport", return_value=mocker.MagicMock())
+    mocker.patch.object(platform, "spawn_log_retrieval_process")
+
+    platform.connect(None)
+
+    assert platform._host_config["hostname"] == "10.0.0.1"
+    agent_auth.assert_called_once_with(2222)
+
+
 @pytest.mark.parametrize(
     "error, transport_active, expect_reconnect",
     [
