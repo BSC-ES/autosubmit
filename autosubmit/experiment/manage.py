@@ -213,17 +213,19 @@ def _generate_as_config(
 
 def expid_fn(
     description,
-    hpc="",
-    copy_id="",
-    dummy=False,
-    minimal_configuration=False,
-    git_repo="",
-    git_branch="",
-    git_as_conf="",
-    operational=False,
-    testcase=False,
-    evaluation=False,
-    use_local_minimal=False,
+    hpc: str = "",
+    copy_id: str = "",
+    dummy: bool = False,
+    minimal_configuration: bool = False,
+    git_repo: str = "",
+    git_branch: str = "",
+    git_as_conf: str = "",
+    operational: bool = False,
+    testcase: bool = False,
+    evaluation: bool = False,
+    use_local_minimal: bool = False,
+    import_experiment: str = "",
+    connection: str = "",
 ) -> str:
     """Create a new experiment.
 
@@ -239,6 +241,8 @@ def expid_fn(
     :param testcase: If ``True``, create a test case experiment.
     :param evaluation: If ``True``, create an evaluation experiment.
     :param use_local_minimal: If ``True``, use the local minimal configuration instead of the Git one.
+    :param import_experiment: expid of the experiment to which the files will be copied.
+    :param connection: The server which the experiment to be copied exists.
     :return: Identifier of the newly created experiment.
     """
     root_folder = Path(BasicConfig.LOCAL_ROOT_DIR)
@@ -335,6 +339,22 @@ def expid_fn(
         Log.debug(f"Error calling save_update_details: {str(e)}")
 
     Log.result(f"Experiment {exp_id} created")
+
+    if import_experiment != "" and connection != "":
+        try:
+            command = [
+                "scp",
+                "-r",
+                f"{connection}:{import_experiment}",
+                str(BasicConfig.expid_dir(exp_id) / "conf"),
+            ]
+
+            subprocess.run(command, check=True)
+        except Exception as e:
+            Log.warning(
+                f"Coping the {import_experiment} experiment from the host {connection} failed. \n {e}"
+            )
+
     return exp_id
 
 
