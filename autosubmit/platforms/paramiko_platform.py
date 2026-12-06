@@ -519,16 +519,12 @@ class ParamikoPlatform(Platform):
 
             self._ssh = _create_ssh_client()
 
-            self._host_config = self._ssh_config.lookup(self.host)
-            if self._host_config is not None and "," in self._host_config["hostname"]:
-                if reconnect:
-                    self._host_config["hostname"] = random.choice(
-                        self._host_config["hostname"].split(",")[1:]
-                    )
-                else:
-                    self._host_config["hostname"] = self._host_config["hostname"].split(
-                        ","
-                    )[0]
+            hosts = [h.strip() for h in self.host.split(",") if h.strip()]
+            if reconnect and len(hosts) > 1:
+                chosen_host = random.choice(hosts[1:])
+            else:
+                chosen_host = hosts[0]
+            self._host_config = self._ssh_config.lookup(chosen_host)
             if "identityfile" in self._host_config:
                 self._host_config_id = self._host_config["identityfile"]
             port = int(self._host_config.get("port", 22))
