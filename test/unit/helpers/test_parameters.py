@@ -42,7 +42,7 @@ def test_autosubmit_decorator():
         "EXPERIMENT",
         "PROJECT",
     ]
-    parameter_len = [12, 3, 24, 4, 41, 6, 2]
+    parameter_len = [13, 3, 24, 4, 41, 6, 2]
     parameter_value = [
         "Folder to hold the project sources.",
         "Unit of the chunk size. Can be hour, day, month, or year.",

@@ -48,6 +48,9 @@ if TYPE_CHECKING:
     from autosubmit.job.job_list import JobList
     from autosubmit.job.job_packages import JobPackageBase
 
+_DEFAULT_2FA_TIMEOUT = 300
+"""Default number of seconds of inactivity after which Paramiko timeouts the 2FA session."""
+
 
 def _init_logs_log_process(as_conf: 'AutosubmitConfig', platform_name: str) -> None:
     Log.set_console_level(as_conf.experiment_data.get("LOG_RECOVERY_CONSOLE_LEVEL", "DEBUG"))
@@ -170,14 +173,14 @@ class Platform(ABC):
         :param auth_password: Optional password for two-factor authentication.
         """
         self._atexit_registered = False
-        self.processed_wrapper_logs = None
+        self.processed_wrapper_logs: set | None = None
         self.ctx = multiprocessing.get_context("spawn")
         self.connected = False
         self.expid: str = expid
         self._name: str = name
         self.config = config
         self.tmp_path: Path = Path(self.config.get("LOCAL_ROOT_DIR", "")) / self.expid / self.config.get("LOCAL_TMP_DIR", "")
-        self._serial_platform = None
+        self._serial_platform: 'Platform' | None = None
         self._serial_queue = None
         self._serial_partition = None
         self._default_queue = None
@@ -199,7 +202,7 @@ class Platform(ABC):
         self.service = None
         self.scheduler = None
         self.directory = None
-        self._hyperthreading = False
+        self._hyperthreading: str | bool | None = False
         self.max_wallclock = '2:00'
         self.total_jobs = 20
         self.max_processors = "480"
@@ -215,15 +218,9 @@ class Platform(ABC):
         self._submit_cmd_x11 = None
         self._checkhost_cmd = None
         self.cancel_cmd = None
-        self.otp_timeout = (
-            self.config.get("PLATFORMS", {}).get(self.name.upper(), {}).get("2FA_TIMEOUT", 60 * 5)
-        )
-        self.two_factor_auth = (
-            self.config.get("PLATFORMS", {}).get(self.name.upper(), {}).get("2FA", False)
-        )
-        self.two_factor_method = (
-            self.config.get("PLATFORMS", {}).get(self.name.upper(), {}).get("2FA_METHOD", "token")
-        )
+        self.otp_timeout = self._get_platform_option("2FA_TIMEOUT", _DEFAULT_2FA_TIMEOUT)
+        self.two_factor_auth = self._get_platform_option("2FA", False)
+        self.two_factor_method = self._get_platform_option("2FA_METHOD", "token")
         if auth_password is not None and self.two_factor_auth:
             if isinstance(auth_password, list):
                 self.pw: str | None = auth_password[0]
@@ -250,20 +247,18 @@ class Platform(ABC):
         self.compression_level = 9
         log_queue_size = 200
         if self.config:
-            platform_config: dict = self.config.get("PLATFORMS", {}).get(self.name.upper(), {})
             log_queue_size = resolve_log_recovery_queue_size(self.config, self.name)
-            self.compress_remote_logs = platform_config.get("COMPRESS_REMOTE_LOGS", False)
-            self.remote_logs_compress_type = platform_config.get("REMOTE_LOGS_COMPRESS_TYPE", "gzip")
-            self.compression_level = platform_config.get("COMPRESSION_LEVEL", 9)
+            self.compress_remote_logs = self._get_platform_option("COMPRESS_REMOTE_LOGS", False)
+            self.remote_logs_compress_type = self._get_platform_option("REMOTE_LOGS_COMPRESS_TYPE", "gzip")
+            self.compression_level = self._get_platform_option("COMPRESSION_LEVEL", 9)
 
         self.log_queue_size = log_queue_size
         self.remote_log_dir: Path = Path("")
         self.has_scheduler: bool = True
-        self.IO_SAFE_WAIT = int(
-            self.config.get("PLATFORMS", {}).get(self.name.upper(), {}).get("IO_SAFE_WAIT", self.IO_SAFE_WAIT))
+        self.IO_SAFE_WAIT = int(self._get_platform_option("IO_SAFE_WAIT", self.IO_SAFE_WAIT))
 
     @classmethod
-    def update_workers(cls, event_worker):
+    def update_workers(cls, event_worker: Event) -> None:
         # This is visible on all instances simultaneously. Is to send the keep alive signal.
         if event_worker is None:
             return
@@ -778,7 +773,8 @@ class Platform(ABC):
         Log.warning(f'{job.name}_STAT_{str(attempt)} file not found')
         return False
 
-    def get_files_path(self) -> Path:
+    @property
+    def files_path(self) -> Path:
         """The platform's LOG directory.
 
         :autosubmit-group: PLATFORM
@@ -786,10 +782,13 @@ class Platform(ABC):
         :return: platform's LOG directory
         """
         if self.TYPE is PlatformType.LOCAL:
-            path = self.root_dir / self.config.get("LOCAL_TMP_DIR", "") / f"LOG_{self.expid}"
+            path = (
+                self.root_dir
+                / self.config.get("LOCAL_TMP_DIR", "")
+                / f"LOG_{self.expid}"
+            )
         else:
             path = self.remote_log_dir
-
         return path
 
     def check_all_jobs(self, job_list: list['Job'], as_conf: 'AutosubmitConfig', retries: int = 5):
