@@ -314,9 +314,7 @@ def _assert_exit_code(final_status: str, exit_code: int) -> None:
 
 
 def _print_wrapper_db_results(wrapper_db_check_list, run_tmpdir, preview):
-    """
-    Print the wrapper database check results.
-    """
+    """Print the wrapper database check results."""
     prefix = "PREVIEW" if preview else "NON-PREVIEW"
     print(f"\n{prefix} wrapper DB check results for {run_tmpdir}:")
     print(f"DB_EXIST: {wrapper_db_check_list['DB_EXIST']}")

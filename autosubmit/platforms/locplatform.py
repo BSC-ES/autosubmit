@@ -92,8 +92,8 @@ class LocalPlatform(ParamikoPlatform):
 
     def update_cmds(self):
         """Updates commands for platforms."""
-        self.root_dir = str(Path(self.config.get("LOCAL_ROOT_DIR", BasicConfig.LOCAL_ROOT_DIR)) / self.expid)
-        self.remote_log_dir = Path(self.root_dir) / "tmp" / f"LOG_{self.expid}"
+        self.root_dir = Path(self.config.get("LOCAL_ROOT_DIR", BasicConfig.LOCAL_ROOT_DIR)) / self.expid
+        self.remote_log_dir = self.root_dir / "tmp" / f"LOG_{self.expid}"
         self.cancel_cmd = "kill -2"
         self._checkhost_cmd = "echo 1"
         self.put_cmd = "cp -p"
@@ -353,7 +353,7 @@ class LocalPlatform(ParamikoPlatform):
             Log.debug(f"Error reading file {src}: {str(e)}")
         return None
 
-    def compress_file(self, file_path: Path) -> None:
+    def compress_file(self, file_path: str) -> None:
         Log.debug(f"Compressing file {file_path} using {self.remote_logs_compress_type}")
         try:
             compression_level = self.compression_level

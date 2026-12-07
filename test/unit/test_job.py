@@ -3020,7 +3020,7 @@ def test_is_over_wallclock_elapsed_exceeds(mocker, start_time_timestamp, effecti
     platform.set_start_time_from_remote_stat_file.side_effect = _set_start_time
     job._platform = platform
     future = datetime(2030, 1, 1, 0, 0, 0)
-    mocker.patch("autosubmit.job.job.datetime.datetime", **{
+    mocker.patch("autosubmit.job.job.datetime", **{
         "now.return_value": future,
         "strptime": datetime.strptime,
     })

@@ -349,7 +349,7 @@ class Job:
         self.delay_end = None
         self.wrapper_type = None
         self._wrapper_queue = None
-        self._platform: "ParamikoPlatform" = None
+        self._platform: 'ParamikoPlatform' = None
         self._queue = None
         self._partition = None
         self.retry_delay = None
@@ -1165,7 +1165,7 @@ class Job:
         self._platform = value
 
     @property  # type: ignore
-    def queue(self) -> str:
+    def queue(self) -> "Platform | str":
         """Returns the queue to be used by the job. Chooses between serial and parallel platforms.
 
         :autosubmit-group: JOB
@@ -1297,6 +1297,7 @@ class Job:
         """Number of processors that the job will use.
 
         :autosubmit-group: JOB
+        :autosubmit-name: ['numproc', 'processors']
         """
         return self._processors
 
@@ -1400,8 +1401,8 @@ class Job:
         :param index: Row position to retrieve.
         :param attempt: Fail count to determine the STAT file name. Default to self.stat_file for non-wrapped jobs.
         """
-        logname = os.path.join(self._tmp_path, f"{self.stat_file}{attempt}")
-        if os.path.exists(logname):
+        logname = self._tmp_path / f"{self.stat_file}{attempt}"
+        if logname.exists():
             with open(logname) as f:
                 lines = f.readlines()
             if len(lines) >= index + 1:
@@ -1454,7 +1455,7 @@ class Job:
 
         result = self._get_from_stat(2, attempt)
         if result == 0:
-            stat_file = Path(self._tmp_path) / f"{self.stat_file}{attempt}"
+            stat_file = self._tmp_path / f"{self.stat_file}{attempt}"
             if stat_file.exists():
                 stat_file.unlink()
         return result > 0
@@ -1514,7 +1515,6 @@ class Job:
     def check_remote_log_exists(self) -> bool:
         """Checks if remote log file exists on remote host
 
-        :param show_logs: Whether to show logs during the check
         :return: True if remote log file exists, False otherwise
         """
         try:
@@ -1663,8 +1663,8 @@ class Job:
                     result_local = self.local_logs
                     result_remote = self.remote_logs
             else:
-                remote_out = str(self.platform.get_files_path() / self.remote_logs[0])
-                parsed_id = self.platform.read_jobid_from_remote_log(remote_out)
+                remote_out = self.platform.files_path / self.remote_logs[0]
+                parsed_id = self.platform.read_jobid_from_remote_log(str(remote_out))
                 if parsed_id is not None:
                     self.id = parsed_id
                 self._sync_retrieve_logfiles()
@@ -1846,9 +1846,9 @@ class Job:
         # Check if the job platform is a subclass of ParamikoPlatform
         # TODO: Every platform is an instance of Paramiko, no?
         if isinstance(self.platform, ParamikoPlatform):
-            base_path = self.platform.root_dir
+            base_path = self.platform.remote_log_dir
         else:
-            base_path = str(Path(self.platform.root_dir) / self.expid)
+            base_path = self.platform.root_dir.joinpath(self.expid)
 
         # Get the defined metric folder from the configuration if it exists
         try:
@@ -1917,7 +1917,9 @@ class Job:
 
         return parameters
 
-    def process_scheduler_parameters(self, job_platform: 'Platform', chunk: int) -> None:
+    def process_scheduler_parameters(
+        self, job_platform: "Platform", chunk: int
+    ) -> None:
         """Parsers YAML data stored in the dictionary and calculates the components of the heterogeneous job if any."""
         if type(self.processors) is list:
             hetsize = len(self.processors)
@@ -2031,9 +2033,34 @@ class Job:
 
         else:
             self.memory_per_task = str(self.memory_per_task)
-        self.reservation = self.reservation if isinstance(self.reservation, str) and self.reservation.strip() else ""
-
-        self.exclusive = self.exclusive
+        if type(self.reservation) is list:
+            # Get the reservation name, each element can be a str
+            self.het["RESERVATION"] = []
+            if len(self.reservation) == 1:
+                for x in range(self.het["HETSIZE"]):
+                    self.het["RESERVATION"].append(self.reservation)
+            else:
+                for x in self.reservation:
+                    self.het["RESERVATION"].append(str(x))
+            self.reservation = str(self.het["RESERVATION"][0])
+        else:
+            self.reservation = (
+                self.reservation
+                if isinstance(self.reservation, str) and self.reservation.strip()
+                else ""
+            )
+        if type(self.exclusive) is list:
+            # Get the exclusive, each element can be only be bool
+            self.het["EXCLUSIVE"] = []
+            if len(self.exclusive) == 1:
+                for x in range(self.het["HETSIZE"]):
+                    self.het["EXCLUSIVE"].append(self.exclusive)
+            else:
+                for x in self.exclusive:
+                    self.het["EXCLUSIVE"].append(x)
+            self.exclusive = self.het["EXCLUSIVE"][0]
+        else:
+            self.exclusive = self.exclusive
         if type(self.hyperthreading) is list:
             # Get the hyperthreading, each element can be only be bool
             self.het["HYPERTHREADING"] = []
@@ -2083,11 +2110,17 @@ class Job:
         if self.custom_directives == "":
             if job_platform.custom_directives is None:
                 job_platform.custom_directives = ""
-            self.custom_directives = (
-                job_platform.custom_directives.replace("'", '"')
-                .strip("[]")
-                .strip(", ")
-            )
+            if type(job_platform.custom_directives) is list:
+                self.custom_directives = json.dumps(job_platform.custom_directives)
+                self.custom_directives = (
+                    self.custom_directives.replace("'", '"').strip("[]").strip(", ")
+                )
+            else:
+                self.custom_directives = (
+                    job_platform.custom_directives.replace("'", '"')
+                    .strip("[]")
+                    .strip(", ")
+                )
         if self.custom_directives != "":
             if self.custom_directives[0] != '"':
                 self.custom_directives = '"' + self.custom_directives
@@ -2237,15 +2270,15 @@ class Job:
 
     @staticmethod
     def update_wrapper_parameters(
-        as_conf: "AutosubmitConfig", parameters: dict
+        as_conf: 'AutosubmitConfig', parameters: dict
     ) -> dict:
         wrappers = as_conf.experiment_data.get("WRAPPERS", {})
         if len(wrappers) > 0:
             parameters["WRAPPER"] = as_conf.get_wrapper_type()
-            parameters["WRAPPER" + "_POLICY"] = as_conf.get_wrapper_policy()
-            parameters["WRAPPER" + "_METHOD"] = as_conf.get_wrapper_method().lower()
-            parameters["WRAPPER" + "_JOBS"] = as_conf.get_wrapper_jobs()
-            parameters["WRAPPER" + "_EXTENSIBLE"] = as_conf.get_extensible_wallclock()
+            parameters["WRAPPER_POLICY"] = as_conf.get_wrapper_policy()
+            parameters["WRAPPER_METHOD"] = as_conf.get_wrapper_method().lower()
+            parameters["WRAPPER_JOBS"] = as_conf.get_wrapper_jobs()
+            parameters["WRAPPER_EXTENSIBLE"] = as_conf.get_extensible_wallclock()
 
         for wrapper_section, wrapper_val in wrappers.items():
             if type(wrapper_val) is not dict:
@@ -2269,7 +2302,7 @@ class Job:
             )
         return parameters
 
-    def update_dict_parameters(self, as_conf: "AutosubmitConfig") -> None:
+    def update_dict_parameters(self, as_conf: 'AutosubmitConfig') -> None:
         self.retrials = as_conf.jobs_data.get(self.section, {}).get(
             "RETRIALS", as_conf.experiment_data.get("CONFIG", {}).get("RETRIALS", 0)
         )
@@ -2354,7 +2387,7 @@ class Job:
         )
 
     def calendar_split(
-        self, as_conf: "AutosubmitConfig", parameters: dict, set_attributes: bool
+        self, as_conf: 'AutosubmitConfig', parameters: dict, set_attributes: bool
     ) -> dict:
         """Calculate the calendar splits for the job.
 
@@ -2448,16 +2481,10 @@ class Job:
             chunk_length = int(parameters.get("EXPERIMENT.CHUNKSIZE", 1))
             chunk_unit = str(parameters.get("EXPERIMENT.CHUNKSIZEUNIT", "day")).lower()
             cal = str(parameters.get("EXPERIMENT.CALENDAR", "")).lower()
-            chunk_start = chunk_start_date(
-                self.date, chunk, chunk_length, chunk_unit, cal
-            )
+            chunk_start = chunk_start_date(self.date, chunk, chunk_length, chunk_unit, cal)
             chunk_end = chunk_end_date(chunk_start, chunk_length, chunk_unit, cal)
-            last_chunk_start = chunk_start_date(
-                self.date, total_chunk, chunk_length, chunk_unit, cal
-            )
-            last_chunk_end = chunk_end_date(
-                last_chunk_start, chunk_length, chunk_unit, cal
-            )
+            last_chunk_start = chunk_start_date(self.date, total_chunk, chunk_length, chunk_unit, cal)
+            last_chunk_end = chunk_end_date(last_chunk_start, chunk_length, chunk_unit, cal)
 
             if chunk_unit == ChunkUnit.HOUR:
                 chunk_end_1 = chunk_end - timedelta(hours=1)
@@ -2787,7 +2814,7 @@ class Job:
                     and len(as_conf.get_project_type()) > 0
                 ):
                     template_file = open(
-                        os.path.join(as_conf.get_project_dir(), self.file), "r"
+                        str(Path(as_conf.get_project_dir(), self.file)), "r"
                     )
                     template = ""
                     template += template_file.read()
@@ -3070,7 +3097,7 @@ class Job:
         return real_name
 
     def create_wrapped_script(
-        self, as_conf: "AutosubmitConfig", wrapper_tag="wrapped"
+        self, as_conf: 'AutosubmitConfig', wrapper_tag: str="wrapped"
     ) -> str:
         parameters = self.update_parameters(as_conf, set_attributes=False)
         template_content = self.get_wrapped_content(parameters)
@@ -3095,7 +3122,7 @@ class Job:
         os.chmod(str(self._tmp_path / script_name), 0o755)
         return script_name
 
-    def check_script(self, as_conf: 'AutosubmitConfig', show_logs: str= "false") -> bool:
+    def check_script(self, as_conf: 'AutosubmitConfig', show_logs: str = "false") -> bool:
         """Checks if the script is well-formed.
 
         :param as_conf: Autosubmit configuration.
@@ -3268,8 +3295,7 @@ class Job:
         """
         extensions = ["", ".gz", ".xz"]
         for log_file in self.local_logs:
-            logs_path = Path(self._tmp_path, f"LOG_{self.expid}")
-
+            logs_path = self._tmp_path / f"LOG_{self.expid}"
             for ext in extensions:
                 old_log_path = logs_path.joinpath(
                     log_file.replace(new_timestamp, current_timestamp) + ext
@@ -3329,7 +3355,7 @@ class Job:
         return True
 
     def write_end_time(self, completed, attempt) -> None:
-        """Writes end timestamp to TOTAL_STATS file and jobs_data.db
+        """Writes end timestamp to the TOTAL_STATS file and the experiment history database.
 
         :param completed: True if the job has been completed, False otherwise
         :param attempt: number of retrials
@@ -3337,9 +3363,7 @@ class Job:
         self.status = Status.COMPLETED if completed else Status.FAILED
         end_time = self.check_end_time(attempt)
         if end_time > 0:
-            self.finish_time_timestamp = datetime.fromtimestamp(
-                end_time
-            ).strftime("%Y%m%d%H%M%S")
+            self.finish_time_timestamp = datetime.fromtimestamp(end_time).strftime("%Y%m%d%H%M%S")
         if not self.finish_time_timestamp:
             self.finish_time_timestamp = date2str(datetime.now(), "S")
         self._write_time("end")
@@ -3435,9 +3459,7 @@ class Job:
                 return True
         return False
 
-    def synchronize_logs(
-        self, platform: 'Platform', remote_logs, local_logs, last=True
-    ):
+    def synchronize_logs(self, platform: 'Platform', remote_logs, local_logs, last: bool = True):
         platform.move_file(remote_logs[0], local_logs[0])  # .out
         platform.move_file(remote_logs[1], local_logs[1])  # .err
         if last and local_logs[0] != "":
@@ -3466,7 +3488,7 @@ class Job:
     def recover_last_ready_date(self) -> None:
         """Recovers the last ready date for this job"""
         if not self.ready_date:
-            stat_file = Path(f"{self._tmp_path}/{self.name}_TOTAL_STATS")
+            stat_file = self._tmp_path / f"{self.name}_TOTAL_STATS"
             if stat_file.exists():
                 output_by_lines = stat_file.read_text().splitlines()
                 if output_by_lines:
@@ -3563,8 +3585,8 @@ class WrapperJob(Job):
         job_list: list[Job],
         total_wallclock: str,
         num_processors: int,
-        platform: "ParamikoPlatform",
-        as_config: "AutosubmitConfig",
+        platform: 'ParamikoPlatform',
+        as_config: 'AutosubmitConfig',
         hold: bool = False,
         sections=None,
         method=None,
@@ -3578,7 +3600,7 @@ class WrapperJob(Job):
             total_wallclock  # Now it is reloaded after a run -> stop -> run
         )
         self.running_jobs_start: OrderedDict = OrderedDict()
-        self._platform: "ParamikoPlatform" = platform
+        self._platform: 'ParamikoPlatform' = platform
         self.num_processors = num_processors
         self.as_config = as_config
         # save start time, wallclock and processors?!

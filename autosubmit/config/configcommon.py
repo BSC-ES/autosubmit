@@ -2786,11 +2786,10 @@ class AutosubmitConfig:
                 f"Error while reading HPCARCH from the configuration file: {exc}", 7014
             )
 
-    def set_last_as_command(self, command):
+    def set_last_as_command(self, command) -> None:
         """Set the last autosubmit command used in the experiment's config file
 
         :param command: current autosubmit command
-        :return:
         """
         misc = self.conf_folder_yaml / "as_misc.yml"
         try:
@@ -3015,7 +3014,7 @@ class AutosubmitConfig:
         """
         if wrapper is None:
             wrapper = {}
-        return wrapper.get("MACHINEFILES",self.experiment_data.get("WRAPPERS", {}).get("MACHINEFILES", ""))
+        return wrapper.get("MACHINEFILES", self.experiment_data.get("WRAPPERS", {}).get("MACHINEFILES", ""))
 
     def get_copy_remote_logs(self) -> str:
         """Returns if the user has enabled the logs local copy from autosubmit's config file
