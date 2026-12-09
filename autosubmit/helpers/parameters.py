@@ -94,11 +94,14 @@ def get_parameters() -> dict[str, dict[str, str]]:
 
             group, variable_name, description = parse_property_docstring(doc)
 
-            if group is None:
+            if group is None or group == "":
                 continue
 
-            if variable_name != "":
+            if variable_name != "" and not isinstance(variable_name, list):
                 parameters.setdefault(group, {})[variable_name.upper()] = description
+            elif isinstance(variable_name, list):
+                for name_in_list in variable_name:
+                    parameters.setdefault(group, {})[name_in_list.upper()] = description
             else:
                 parameters.setdefault(group, {})[name.upper()] = description
 
@@ -111,23 +114,28 @@ def get_parameters() -> dict[str, dict[str, str]]:
     return parameters
 
 
-def parse_property_docstring(doc: str) -> tuple[str, str , str]:
+def parse_property_docstring(doc: str) -> tuple[str, list[str] | str, str]:
     """Extract the Autosubmit group and description from a property docstring."""
     group: str = ""
     variable_name: str = ""
+    variable_names: list[str] = []
     description_lines: list[str] = []
 
     for line in doc.splitlines():
         stripped = line.strip()
 
         if stripped.startswith(":autosubmit-group:"):
-            if group == "":
+            if group == "" or group is None:
                 group = stripped.partition(":autosubmit-group:")[2].strip().upper()
             continue
 
         if stripped.startswith(":autosubmit-name:"):
             if variable_name == "":
                 variable_name = stripped.partition(":autosubmit-name:")[2].strip().upper()
+                if variable_name.startswith("["):
+                    variable_names = variable_name.split("[")[1].split(",")
+                    variable_names[-1] = variable_names[-1].split("]")[0]
+                    variable_names = [name.strip() for name in variable_names]
             continue
 
         description_lines.append(line)
@@ -137,4 +145,4 @@ def parse_property_docstring(doc: str) -> tuple[str, str , str]:
         "",
     )
 
-    return group, variable_name, description
+    return group, variable_names if len(variable_names) > 1 else variable_name, description

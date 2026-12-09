@@ -1297,7 +1297,7 @@ class Job:
         """Number of processors that the job will use.
 
         :autosubmit-group: JOB
-        :autosubmit-name: ['numproc', 'processors']
+        :autosubmit-name: [numproc, processors]
         """
         return self._processors
 
