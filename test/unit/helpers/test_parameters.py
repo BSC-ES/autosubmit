@@ -42,7 +42,7 @@ def test_autosubmit_decorator():
         "EXPERIMENT",
         "PROJECT",
     ]
-    parameter_len = [13, 3, 24, 4, 41, 6, 2]
+    parameter_len = [13, 3, 24, 4, 42, 6, 2]
     parameter_value = [
         "Folder to hold the project sources.",
         "Unit of the chunk size. Can be hour, day, month, or year.",
@@ -53,7 +53,7 @@ def test_autosubmit_decorator():
         "Platform name.",
     ]
 
-    assert len(parameters) == 8
+    assert len(parameters) == 7
     for parameter in parameter_group:
         assert parameter in parameters
         parameter_name = parameter_names.pop(0)

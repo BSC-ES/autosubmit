@@ -61,6 +61,11 @@ The variables are present only in jobs that contain a date
 .. autosubmit-variables:: JOB
 
 
+The date-related variables in this group, such as ``CHUNK_*``,
+``DAY_BEFORE``, ``PREV``, ``RUN_DAYS`` and ``LDATE``, are populated
+only in jobs that contain a date.
+
+
 .. autosubmit-variables:: EDGE
 
 
