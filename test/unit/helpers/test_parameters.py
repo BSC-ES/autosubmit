@@ -20,43 +20,55 @@ from autosubmit.helpers.parameters import get_parameters
 """Tests for the ``helpers.parameters`` module."""
 
 
-def test_autosubmit_decorator():
-    """Test the ``autosubmit_decorator``."""
+def test_get_parameters():
+    """Test that Autosubmit parameters are correctly collected and parsed."""
+
     parameters = get_parameters()
 
-    parameter_names = [
-        "CURRENT_ARCH",
-        "EXPID",
-        "CHUNK_END_DATE",
-        "AUTOSUBMIT_VERSION",
-        "TASKTYPE",
-        "CHUNKSIZEUNIT",
-        "PROJECT_DESTINATION",
-    ]
-    parameter_group = [
-        "PLATFORM",
-        "DEFAULT",
-        "EDGE",
-        "CONFIG",
-        "JOB",
-        "EXPERIMENT",
-        "PROJECT",
-    ]
-    parameter_len = [13, 3, 24, 4, 42, 6, 2]
-    parameter_value = [
-        "Folder to hold the project sources.",
-        "Unit of the chunk size. Can be hour, day, month, or year.",
-        "Type of the job, as given on job configuration file.",
-        "Current version of Autosubmit.",
-        "Chunk end date",
-        "Returns the experiment identifier",
-        "Platform name.",
-    ]
+    expected_parameters = {
+        "PLATFORM": {
+            "name": "CURRENT_ARCH",
+            "description": "Platform name.",
+            "count": 13,
+        },
+        "DEFAULT": {
+            "name": "EXPID",
+            "description": "Returns the experiment identifier",
+            "count": 3,
+        },
+        "EDGE": {
+            "name": "CHUNK_END_DATE",
+            "description": "Chunk end date",
+            "count": 24,
+        },
+        "CONFIG": {
+            "name": "AUTOSUBMIT_VERSION",
+            "description": "Current version of Autosubmit.",
+            "count": 4,
+        },
+        "JOB": {
+            "name": "TASKTYPE",
+            "description": "Type of the job, as given on job configuration file.",
+            "count": 46,
+        },
+        "EXPERIMENT": {
+            "name": "CHUNKSIZEUNIT",
+            "description": "Unit of the chunk size. Can be hour, day, month, or year.",
+            "count": 6,
+        },
+        "PROJECT": {
+            "name": "PROJECT_DESTINATION",
+            "description": "Folder to hold the project sources.",
+            "count": 2,
+        },
+    }
 
-    assert len(parameters) == 7
-    for parameter in parameter_group:
-        assert parameter in parameters
-        parameter_name = parameter_names.pop(0)
-        assert parameter_name in parameters[parameter]
-        assert parameter_value.pop() == parameters[parameter][parameter_name]
-        assert len(parameters[parameter]) == parameter_len.pop(0)
+    assert set(parameters) == set(expected_parameters)
+
+    for group, expected in expected_parameters.items():
+        assert len(parameters[group]) == expected["count"]
+
+        parameter_name = expected["name"]
+        assert parameter_name in parameters[group]
+
+        assert parameters[group][parameter_name] == expected["description"]

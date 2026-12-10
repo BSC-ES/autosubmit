@@ -805,6 +805,7 @@ class Job:
         """Number of threads that the job will use.
 
         :autosubmit-group: JOB
+        :autosubmit-name: [numthreads, threads, cpus_per_task']
         """
         return self._threads
 
@@ -817,6 +818,7 @@ class Job:
         """Number of tasks that the job will use.
 
         :autosubmit-group: JOB
+        :autosubmit-name: [numtask, tasks, tasks_per_node']
         """
         return self._tasks
 
