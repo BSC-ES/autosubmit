@@ -16,6 +16,7 @@
 # along with Autosubmit.  If not, see <http://www.gnu.org/licenses/>.
 
 import inspect
+from collections.abc import Iterable
 
 from autosubmit.config.configcommon import AutosubmitConfig
 from autosubmit.job.job import Job
@@ -29,9 +30,14 @@ CLASSES = (
     AutosubmitConfig,
 )
 
-extra_parameters = {
+EXTRA_PARAMETERS: dict[str, dict[str, str]] = {
+    "JOB": {
+        "NUMMEMBERS": "Number of members of the experiment.",
+        "PROJDIR": "Project folder path.",
+        "ROOTDIR": "Experiment folder path.",
+    },
     "EDGE": {
-        "CHUNK_END_DATE": "Chunk end date",
+        "CHUNK_END_DATE": "Chunk end date.",
         "CHUNK_END_DATE_LAST": "End date of the last chunk, i.e. the experiment end boundary. Available to any date-aware job (notably RUNNING: date jobs).",
         "CHUNK_END_DAY": "Chunk end day.",
         "CHUNK_END_HOUR": "Chunk end hour.",
@@ -51,18 +57,17 @@ extra_parameters = {
         "CHUNK_START_MONTH": "Chunk start month.",
         "CHUNK_START_YEAR": "Chunk start year.",
         "DAY_BEFORE": "Day before the start date.",
-        "LDATE": "Last date of the experiment (the run's final day, parallel to SDATE).",
+        "LDATE": "Last date of the experiment (the run’s final day, parallel to SDATE).",
         "NOTIFY_ON": "Determine the job statuses you want to be notified.",
-        "PREV": "Days since start date at the chunk's start.",
-        "RUN_DAYS": "Chunk length in days",
+        "PREV": "Days since start date at the chunk’s start.",
+        "RUN_DAYS": "Chunk length in days.",
     },
     "CONFIG": {
         "AUTOSUBMIT_VERSION": "Current version of Autosubmit.",
         "MAXWAITINGJOBS": "Maximum number of jobs permitted in the waiting status.",
         "TOTALJOBS": "Total number of jobs in the workflow.",
-        "STATUS": "Sets the status of the job",
     },
-    "DEFAULT":{
+    "DEFAULT": {
         "CUSTOM_CONFIG": "Custom configuration location.",
         "HPCARCH": "Default HPC platform name.",
     },
@@ -75,15 +80,21 @@ extra_parameters = {
         "NUMCHUNKS": "Number of chunks of the experiment.",
     },
     "PROJECT": {
-        "PROJECT_DESTINATION" : "Folder to hold the project sources.",
-        "PROJECT_TYPE" : "Type of the project.",
+        "PROJECT_DESTINATION": "Folder to hold the project sources.",
+        "PROJECT_TYPE": "Type of the project.",
     },
 }
-def get_parameters() -> dict[str, dict[str, str]]:
+
+
+def get_parameters(
+    classes: Iterable[type] | None = None,
+    extra: dict[str, dict[str, str]] | None = None,
+) -> dict[str, dict[str, str]]:
     """Collect documented properties, grouped by their Autosubmit group."""
+
     parameters: dict[str, dict[str, str]] = {}
 
-    for cls in CLASSES:
+    for cls in CLASSES if classes is None else classes:
         for name, attribute in vars(cls).items():
             if not isinstance(attribute, property) or attribute.fget is None:
                 continue
@@ -92,50 +103,47 @@ def get_parameters() -> dict[str, dict[str, str]]:
             if not doc:
                 continue
 
-            group, variable_name, description = parse_property_docstring(doc)
+            group, variable_names, description = parse_property_docstring(doc)
 
-            if group is None or group == "":
+            if not group:
                 continue
 
-            if variable_name != "" and not isinstance(variable_name, list):
-                parameters.setdefault(group, {})[variable_name.upper()] = description
-            elif isinstance(variable_name, list):
-                for name_in_list in variable_name:
-                    parameters.setdefault(group, {})[name_in_list.upper()] = description
-            else:
-                parameters.setdefault(group, {})[name.upper()] = description
+            # Use the property name when no custom parameter name is defined.
+            variable_names = variable_names or [name.upper()]
 
-    for key in extra_parameters:
-        if key in parameters:
-            parameters[key].update(extra_parameters[key])
-        else:
-            parameters[key] = extra_parameters[key]
+            group_parameters = parameters.setdefault(group, {})
+
+            for variable_name in variable_names:
+                group_parameters[variable_name] = description
+
+    # Merge additional parameters without sharing references to the original dictionaries.
+    additional_parameters = EXTRA_PARAMETERS if extra is None else extra
+
+    for group, group_parameters in additional_parameters.items():
+        parameters.setdefault(group.upper(), {}).update(group_parameters)
 
     return parameters
 
 
-def parse_property_docstring(doc: str) -> tuple[str, list[str] | str, str]:
-    """Extract the Autosubmit group and description from a property docstring."""
-    group: str = ""
-    variable_name: str = ""
-    variable_names: list[str] = []
-    description_lines: list[str] = []
+def parse_property_docstring(
+    doc: str,
+) -> tuple[str | None, list[str] | None, str]:
+    """Extract the Autosubmit group, parameter names and description."""
+
+    group = None
+    variable_names = None
+    description_lines = []
 
     for line in doc.splitlines():
         stripped = line.strip()
 
         if stripped.startswith(":autosubmit-group:"):
-            if group == "" or group is None:
-                group = stripped.partition(":autosubmit-group:")[2].strip().upper()
+            group = stripped.partition(":autosubmit-group:")[2].strip().upper()
             continue
 
         if stripped.startswith(":autosubmit-name:"):
-            if variable_name == "":
-                variable_name = stripped.partition(":autosubmit-name:")[2].strip().upper()
-                if variable_name.startswith("["):
-                    variable_names = variable_name.split("[")[1].split(",")
-                    variable_names[-1] = variable_names[-1].split("]")[0]
-                    variable_names = [name.strip() for name in variable_names]
+            raw_names = stripped.partition(":autosubmit-name:")[2].strip()
+            variable_names = parse_parameter_names(raw_names)
             continue
 
         description_lines.append(line)
@@ -145,4 +153,26 @@ def parse_property_docstring(doc: str) -> tuple[str, list[str] | str, str]:
         "",
     )
 
-    return group, variable_names if len(variable_names) > 1 else variable_name, description
+    return group or None, variable_names, description
+
+
+def parse_parameter_names(raw_names: str) -> list[str] | None:
+    """Parse a single parameter name or a list of parameter aliases."""
+
+    if not raw_names:
+        return None
+
+    if raw_names.startswith("[") or raw_names.endswith("]"):
+        if not (raw_names.startswith("[") and raw_names.endswith("]")):
+            raise ValueError(f"Malformed parameter names: {raw_names}")
+
+        raw_names = raw_names[1:-1]
+
+        names = [name.strip().upper() for name in raw_names.split(",")]
+
+        if not raw_names.strip() or any(not name for name in names):
+            raise ValueError(f"Invalid parameter names: {raw_names}")
+
+        return names
+
+    return [raw_names.upper()]

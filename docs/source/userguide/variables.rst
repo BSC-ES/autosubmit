@@ -50,8 +50,8 @@ Job variables
 
 These variables are relatives to the current job. These variables
 appear in the output of the :ref:`report <report>` command with the
-pattern ``JOBS.${JOB_NAME}.${JOB_VARIABLE}=${VALUE}``. They can be used in
-templates with ``%PATH_TO_JOB_VARIABLE%``.
+pattern ``JOBS.${JOB_ID}.${JOB_VARIABLE}=${VALUE}``. They can be used in
+templates with ``%JOB_VARIABLE%``.
 
 
 The variables are present only in jobs that contain a date

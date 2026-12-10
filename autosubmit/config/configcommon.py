@@ -220,8 +220,11 @@ class AutosubmitConfig:
         return str(dir_templates)
 
     def get_section(
-        self, section: list[str], d_value: str | Any = "", must_exists: bool = False
-    ) -> str | dict:
+            self,
+            section: list[str],
+            d_value: str | Any = "",
+            must_exists: bool = False,
+    ) -> str | dict | Number:
         """Gets any section.
 
         If it does not exist in the dictionary it returns ``d_value``, or and error if it must exist.
@@ -1217,6 +1220,7 @@ class AutosubmitConfig:
         :return: A tuple containing the updated processed dynamic variables and parameters.
         """
         for i, key in enumerate(filter(None, keys)):
+            key = str(key)
             matches = list(re.finditer(pattern, key, flags=re.IGNORECASE))[::-1]
             if in_the_end and "^" in key:
                 pattern_special_variables = r"%\^[a-zA-Z0-9_.-]*(\^\^|,,)?%"
@@ -2636,7 +2640,7 @@ class AutosubmitConfig:
         """
         return self.get_section(["GIT", "REMOTE_CLONE_ROOT"], "")
 
-    def get_submodules_list(self) -> str | bool | dict | list[str]:
+    def get_submodules_list(self) -> str | Number | dict | list[str]:
         """
         Returns submodules list from experiment's config file.
         Default is --recursive.
@@ -2644,7 +2648,7 @@ class AutosubmitConfig:
 
         :return: submodules to load
         """
-        project_submodules: str | dict = self.get_section(["GIT", "PROJECT_SUBMODULES"], "")
+        project_submodules: str | dict | Number = self.get_section(["GIT", "PROJECT_SUBMODULES"], "")
         if project_submodules is False:
             return project_submodules
         if not isinstance(project_submodules, str):
@@ -2966,7 +2970,7 @@ class AutosubmitConfig:
         """Returns max processors from autosubmit's config file"""
         return self.get_section(["CONFIG", "MAX_PROCESSORS"], -1)
 
-    def get_max_waiting_jobs(self) -> str | dict | None:
+    def get_max_waiting_jobs(self) -> str | dict | Number | None:
         """Returns max number of waiting jobs from autosubmit's config file.
 
         :autosubmit-group: CONFIG

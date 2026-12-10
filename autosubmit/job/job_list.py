@@ -172,7 +172,7 @@ class JobList:
 
     @property
     def expid(self):
-        """Returns the experiment identifier
+        """Job experiment ID.
 
         :autosubmit-group: DEFAULT
         :return: experiment's identifier
