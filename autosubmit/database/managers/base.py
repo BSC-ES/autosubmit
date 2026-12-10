@@ -16,13 +16,16 @@
 # along with Autosubmit.  If not, see <http://www.gnu.org/licenses/>.
 
 """Base SQLAlchemy database manager shared by all Autosubmit target databases."""
+from collections.abc import Iterable
+from itertools import product
 from typing import Any, cast
 
 from sqlalchemy import (
-    ClauseElement,
+    ColumnElement,
     Connection,
     Engine,
     MetaData,
+    bindparam,
     delete,
     desc,
     func,
@@ -44,6 +47,47 @@ from autosubmit.database.schema_version import (
     record_schema_version,
     schema_version_table,
 )
+from autosubmit.database.utils import batch_size_for, chunked
+
+_IN_VALUE_TYPES = (list, tuple, set, frozenset)
+
+
+def _is_in_value(value: Any) -> bool:
+    """Return whether ``value`` should be rendered as a chunked ``IN`` list.
+
+    Scalars (including ``str``) are compared for equality. These container
+    types are treated as ``IN`` collections and split into safe batches.
+    """
+    return isinstance(value, _IN_VALUE_TYPES)
+
+
+def _apply_filters(
+        statement: Any,
+        table: "Table",
+        scalar_filters: dict[str, Any],
+        in_filters: dict[str, Any],
+) -> tuple[Any, dict[str, Any]]:
+    """Apply equality and expanding-``IN`` filters to ``statement``.
+
+    Each ``IN`` column is bound through an expanding parameter named
+    ``in_<column>`` so the same compiled statement can be reused for every
+    batch.
+
+    :param statement: Statement to add the conditions to.
+    :param table: SQLAlchemy ``Table`` the statement targets.
+    :param scalar_filters: Column name to scalar value, compared with equality.
+    :param in_filters: Column name to an iterable of values, compared with ``IN``.
+    :return: The updated statement and a mapping of ``IN`` bind name to values.
+    """
+    for key, value in scalar_filters.items():
+        statement = statement.where(table.c[key] == value)
+
+    in_values: dict[str, Any] = {}
+    for key, value in in_filters.items():
+        bind_name = f"in_{key}"
+        statement = statement.where(table.c[key].in_(bindparam(bind_name, expanding=True)))
+        in_values[bind_name] = value
+    return statement, in_values
 
 
 class SchemaVersionedManager:
@@ -136,6 +180,49 @@ class DbManager(SchemaVersionedManager):
             return self.engine_historical
         return self.engine
 
+    def _run_chunked(
+            self,
+            engine: Engine,
+            statement: Any,
+            values_by_col: dict[str, Iterable[Any]],
+            *,
+            mode: str = "rows",
+            reserved: int = 0,
+    ) -> list[Any] | int:
+        """Run ``statement`` once per batch, keeping each execution under the limit.
+
+        ``statement`` is built once with one expanding bound parameter per ``IN``
+        column (named ``in_<column>``), so it is reused and cached across every
+        batch. Batches are disjoint by value, so combining them with union
+        (``rows``), ``rowcount`` sum, or ``scalar`` sum is exact.
+
+        :param engine: Engine that owns the statement's table.
+        :param statement: Statement already carrying the expanding ``IN`` binds.
+        :param values_by_col: Mapping of bind name to the values for that ``IN``.
+        :param mode: ``rows`` concatenates the result rows, ``rowcount`` sums the
+            affected rows, ``scalar`` sums the first column of each result.
+        :param reserved: Number of non-``IN`` bound parameters in the statement,
+            kept aside so the batch size does not exceed the dialect limit.
+        :return: The combined rows (``rows``) or the summed value (other modes).
+        :raises ValueError: If a statement cannot fit the dialect limit.
+        """
+        batch_size = max(1, batch_size_for(len(values_by_col), engine.dialect.name) - reserved)
+        batches = (chunked(list(values), batch_size) for values in values_by_col.values())
+
+        rows: list[Any] = []
+        total = 0
+        with engine.begin() as conn:
+            for combination in product(*batches):
+                params = dict(zip(values_by_col, combination))
+                result = conn.execute(statement, params)
+                if mode == "rows":
+                    rows.extend(result.fetchall())
+                elif mode == "rowcount":
+                    total += result.rowcount
+                else:
+                    total += int(result.scalar() or 0)
+        return rows if mode == "rows" else total
+
     def create_table(self, table_name: str) -> None:
         self._ensure_schema_version()
         table = self.table_registry.get(table_name)
@@ -184,7 +271,7 @@ class DbManager(SchemaVersionedManager):
     def select_where_with_columns(
             self,
             table: "Table",
-            where: dict[str, Any] | ClauseElement | None = None
+            where: dict[str, Any] | ColumnElement[bool] | None = None
     ) -> list[tuple[tuple[str, Any], ...]]:
         """Select rows from a table with specific columns. Return a list of hashable tuples.
 
@@ -194,24 +281,40 @@ class DbManager(SchemaVersionedManager):
         """
         self.create_table(table.name)  # Ensure the table exists
 
-        query = select(table)
         columns = table.c.keys()
+        engine = self._get_engine(table.name)
 
-        if isinstance(where, dict):
+        if not isinstance(where, dict):
+            query = select(table)
+            if where is not None:
+                query = query.where(where)
+            with engine.begin() as conn:
+                rows = conn.execute(query).fetchall()
+            return [tuple(zip(columns, row)) for row in rows]
+
+        in_filters = {key: value for key, value in where.items()
+                      if key in columns and _is_in_value(value)}
+        if not in_filters:
+            query = select(table)
             for key, value in where.items():
                 if key in columns:
-                    column = getattr(table.c, key)
-                    if isinstance(value, list):
-                        query = query.where(column.in_(value))
-                    else:
-                        query = query.where(column == value)
-        else:
-            query = query.where(where)
+                    query = query.where(table.c[key] == value)
+            with engine.begin() as conn:
+                rows = conn.execute(query).fetchall()
+            return [tuple(zip(columns, row)) for row in rows]
 
-        with self._get_engine(table.name).begin() as conn:
-            rows = conn.execute(query).fetchall()
+        scalar_filters = {key: value for key, value in where.items()
+                          if key in columns and not _is_in_value(value)}
 
-        return [tuple(zip(columns, row)) for row in rows]
+        query, in_values = _apply_filters(select(table), table, scalar_filters, in_filters)
+        chunked_rows = cast(list[Any], self._run_chunked(
+            engine,
+            query,
+            in_values,
+            mode="rows",
+            reserved=len(scalar_filters),
+        ))
+        return [tuple(zip(columns, row)) for row in chunked_rows]
 
     def count(self, table_name: str) -> int:
         table = self.table_registry.get(table_name)
@@ -225,7 +328,7 @@ class DbManager(SchemaVersionedManager):
             result = conn.execute(delete(table))
             return result.rowcount
 
-    def delete_where(self, table_name: str, where: dict[str, Any] | ClauseElement | None) -> int:
+    def delete_where(self, table_name: str, where: dict[str, Any] | None) -> int:
         """Delete rows from a table where the specified conditions are met.
         Supports both equality and 'IN' queries for list values.
 
@@ -234,23 +337,33 @@ class DbManager(SchemaVersionedManager):
         :return: Number of rows deleted.
         :raises ValueError: If 'where' is empty.
         """
-        table = self.table_registry.get(table_name)
-        query = delete(table)
-
-        if where:
-            for key, value in where.items():
-                column = getattr(table.c, key)
-                if isinstance(value, list):
-                    query = query.where(column.in_(value))
-                else:
-                    query = query.where(column == value)
-        else:
+        if not where:
             raise ValueError(
                 "The 'where' parameter must be a non-empty dictionary. Multiple-table criteria within Delete are not supported.")
 
-        with self._get_engine(table_name).begin() as conn:
-            result = conn.execute(query)
-        return result.rowcount
+        table = self.table_registry.get(table_name)
+        engine = self._get_engine(table_name)
+        in_filters = {key: value for key, value in where.items() if _is_in_value(value)}
+
+        if not in_filters:
+            query = delete(table)
+            for key, value in where.items():
+                query = query.where(table.c[key] == value)
+            with engine.begin() as conn:
+                result = conn.execute(query)
+            return result.rowcount
+
+        scalar_filters = {key: value for key, value in where.items()
+                          if not _is_in_value(value)}
+
+        query, in_values = _apply_filters(delete(table), table, scalar_filters, in_filters)
+        return cast(int, self._run_chunked(
+            engine,
+            query,
+            in_values,
+            mode="rowcount",
+            reserved=len(scalar_filters),
+        ))
 
     def upsert_many(self, table_name: str, data: list[dict[str, Any]], conflict_cols: list[str],
                      exclude_cols: list[str] | None = None, batch_size: int = 1000) -> int:
@@ -299,7 +412,7 @@ class DbManager(SchemaVersionedManager):
         table = self.table_registry.get(table_name)
         query = select(func.count()).select_from(table)
         for key, value in where.items():
-            query = query.where(getattr(table.c, key) == value)
+            query = query.where(table.c[key] == value)
         with self._get_engine(table_name).connect() as conn:
             row = conn.execute(query).scalar()
         return cast(int, row) if row is not None else 0
@@ -316,19 +429,29 @@ class DbManager(SchemaVersionedManager):
         :return: Number of rows updated.
         """
         table = self.table_registry.get(table_name)
-        query = table.update().values(**values)
+        engine = self._get_engine(table_name)
+        in_filters = {key: value for key, value in where.items() if _is_in_value(value)}
 
-        for key, value in where.items():
-            column = getattr(table.c, key)
-            if isinstance(value, list):
-                query = query.where(column.in_(value))
-            else:
-                query = query.where(column == value)
+        if not in_filters:
+            query = table.update().values(**values)
+            for key, value in where.items():
+                query = query.where(table.c[key] == value)
+            with engine.begin() as conn:
+                result = conn.execute(query)
+            return result.rowcount
 
-        with self._get_engine(table_name).begin() as conn:
-            result = conn.execute(query)
+        scalar_filters = {key: value for key, value in where.items()
+                          if not _is_in_value(value)}
 
-        return result.rowcount
+        query, in_values = _apply_filters(
+            table.update().values(**values), table, scalar_filters, in_filters)
+        return cast(int, self._run_chunked(
+            engine,
+            query,
+            in_values,
+            mode="rowcount",
+            reserved=len(scalar_filters),
+        ))
 
     def select_latest_inner_jobs(
             self,
@@ -343,17 +466,30 @@ class DbManager(SchemaVersionedManager):
         :param job_names: Optional list of job_name values to filter by.
         :return: List of dictionaries with the latest row per job_name.
         """
+        engine = self._get_engine(innerjobs_table.name)
         row_number = func.row_number().over(
             partition_by=innerjobs_table.c.job_name,
             order_by=desc(innerjobs_table.c.timestamp)
         ).label('row_number')
 
-        stmt = select(*innerjobs_table.c, row_number)
+        inner = select(*innerjobs_table.c, row_number)
         if job_names:
-            stmt = stmt.where(innerjobs_table.c.job_name.in_(job_names))
-        subquery = stmt.alias('subq')
-        query = select(*(col for col in subquery.c if col.name != 'row_number')).where(subquery.c.row_number == 1)
-        with self._get_engine(innerjobs_table.name).connect() as conn:
+            inner = inner.where(
+                innerjobs_table.c.job_name.in_(bindparam("in_job_name", expanding=True)))
+        subquery = inner.alias('subq')
+        query = select(*(col for col in subquery.c if col.name != 'row_number')).where(
+            subquery.c.row_number == 1)
+
+        if job_names:
+            chunked_rows = cast(list[Any], self._run_chunked(
+                engine,
+                query,
+                {"in_job_name": job_names},
+                mode="rows",
+            ))
+            return [dict(row._mapping) for row in chunked_rows]
+
+        with engine.connect() as conn:
             result = conn.execute(query)
             return [dict(row) for row in result.mappings().all()]
 

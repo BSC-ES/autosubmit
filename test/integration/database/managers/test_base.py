@@ -128,3 +128,47 @@ def test_update_where(monkeypatch, tmp_path, where_type: str) -> None:
     rows = db_manager.select_where_with_columns(ExperimentTable, {'name': 'test_experiment'})
     assert rows
     assert dict(rows[0])['description'] == 'Updated description'
+
+
+def _seed_experiments(db_manager: DbManager, count: int) -> list[str]:
+    """Create the experiment table, insert ``count`` rows, and return their names."""
+    db_manager.create_table(ExperimentTable.name)
+    names = [f"job{i}" for i in range(count)]
+    db_manager.insert_many(ExperimentTable.name, [
+        {"id": i, "name": name, "description": "initial"} for i, name in enumerate(names)
+    ])
+    return names
+
+
+def test_select_where_in_large_list(tmp_path: "LocalPath") -> None:
+    """Selecting with an ``IN`` list larger than the parameter limit returns every row."""
+    db_manager = _create_db_manager(tmp_path / "select.db")
+    names = _seed_experiments(db_manager, 1200)
+
+    rows = db_manager.select_where_with_columns(ExperimentTable, {"name": names})
+
+    assert {dict(row)["name"] for row in rows} == set(names)
+
+
+def test_update_where_in_large_list(tmp_path: "LocalPath") -> None:
+    """Updating with an ``IN`` list larger than the parameter limit updates every row."""
+    db_manager = _create_db_manager(tmp_path / "update.db")
+    names = _seed_experiments(db_manager, 1500)
+
+    updated = db_manager.update_where(
+        ExperimentTable.name, {"description": "updated"}, {"name": names})
+
+    assert updated == len(names)
+    rows = db_manager.select_where_with_columns(ExperimentTable, {"description": "updated"})
+    assert len(rows) == len(names)
+
+
+def test_delete_where_in_large_list(tmp_path: "LocalPath") -> None:
+    """Deleting with an ``IN`` list larger than the parameter limit deletes every row."""
+    db_manager = _create_db_manager(tmp_path / "delete.db")
+    names = _seed_experiments(db_manager, 2000)
+
+    deleted = db_manager.delete_where(ExperimentTable.name, {"name": names})
+
+    assert deleted == len(names)
+    assert db_manager.count(ExperimentTable.name) == 0
