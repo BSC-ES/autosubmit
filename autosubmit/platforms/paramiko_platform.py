@@ -549,8 +549,13 @@ class ParamikoPlatform(Platform):
                 self.transport.start_client()
 
                 try:
-                    self.transport.auth_publickey(self.user,
-                                                  paramiko.Ed25519Key.from_private_key_file(self._host_config_id[0]))
+                    try:
+                        key = next(iter(Agent().get_keys()), None)
+                    except SSHException:
+                        key = None
+                    if key is None:
+                        key = paramiko.PKey.from_path(self._host_config_id[0])
+                    self.transport.auth_publickey(self.user, key)
                     self.transport.auth_interactive_dumb(self.user)
                     self.transport.open_session()
                 except Exception as e:
