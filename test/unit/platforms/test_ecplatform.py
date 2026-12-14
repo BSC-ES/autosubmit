@@ -1012,6 +1012,26 @@ def test_ecplatform_header_selected(
         assert platform._header
 
 
+@pytest.mark.parametrize(
+    "value, expected_threads",
+    [
+        (True, 2),
+        ("true", 2),
+        (False, 1),
+        ("false", 1),
+        (None, 1),
+        ("none", 1),
+    ],
+)
+def test_ec_cca_hyperthreading_directive(value, expected_threads):
+    """YAML booleans and legacy strings produce the same PBS directive."""
+    header = EcCcaHeader()
+
+    assert header.get_hyperthreading_directive(
+        None, {"HYPERTHREADING": value}
+    ) == f"#PBS -l EC_hyperthreads={expected_threads}"
+
+
 def test_get_remote_log_dir(ec_platform):
     """The remote log dir will have the value specified in the constructor."""
     assert ec_platform.get_remote_log_dir() == Path(f'{_EXPID}/LOG_{_EXPID}')

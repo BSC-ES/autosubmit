@@ -79,8 +79,8 @@ class EcCcaHeader:
         :return: hyperthreading per task directive
         :rtype: str
         """
-        # There is no memory per task, so directive is empty
-        if parameters['HYPERTHREADING'] == "true":
+        hyperthreading = parameters["HYPERTHREADING"]
+        if hyperthreading is True or hyperthreading == "true":
             return "#PBS -l EC_hyperthreads=2"
         return "#PBS -l EC_hyperthreads=1"
 
