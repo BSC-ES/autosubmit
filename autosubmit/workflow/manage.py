@@ -710,8 +710,8 @@ def run(
                 if save_jobs:
                     job_list.save_jobs()
 
-            for platform in platforms_to_test:
-                platform.try_respawn_log_recovery_process(as_conf)
+            for p in platforms_to_test:
+                p.try_respawn_log_recovery_process(as_conf)
 
             # Check wrappers status and inner jobs
             _, _wrapper_job_changes = check_wrappers(as_conf, job_list, expid)
