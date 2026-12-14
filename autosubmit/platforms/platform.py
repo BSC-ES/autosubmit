@@ -694,13 +694,12 @@ class Platform(ABC):
     def remove_checkpoint_file(self, filename: str, warn_missing: bool = True) -> bool:
         """Remove a checkpoint file from the platform.
 
-        The file is deleted directly. Concrete platforms return ``False`` from
-        :meth:`delete_file` when the file is missing, so a previous existence
-        check only adds a remote round trip.
+        The file is deleted directly without a previous existence check. Each platform's
+        :meth:`delete_file` defines whether a missing file returns ``True`` or ``False``.
 
         :param filename: Name of the checkpoint file.
         :param warn_missing: Whether to log a warning when the file is missing.
-        :return: True if the file was removed, False otherwise.
+        :return: True when :meth:`delete_file` reports success, False otherwise.
         """
         removed = self.delete_file(filename)
         if not removed and warn_missing:

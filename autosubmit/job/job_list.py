@@ -2982,10 +2982,17 @@ class JobList:
     def reset_outgoing_edges_satisfied(self, job_name: str) -> None:
         """Reset the satisfaction state of the outgoing edges of a job.
 
+        The reset is applied to the database and to the in-memory graph edges. It is a
+        no-op when saving is disabled.
+
         :param job_name: Name of the parent job.
         """
-        if not self.disable_save:
-            self.dbmanager.reset_outgoing_edges_satisfied(job_name)
+        if self.disable_save:
+            return
+        self.dbmanager.reset_outgoing_edges_satisfied(job_name)
+        if job_name in self.graph:
+            for _parent, _child, edge in self.graph.out_edges(job_name, data=True):
+                edge["is_satisfied"] = False
 
     def update_status_log(self) -> None:
 
@@ -3272,6 +3279,9 @@ class JobList:
 
         The counter belongs to the parent job, the one that runs ``%AS_CHECKPOINT%``. A single
         counter is shared by all its outgoing edges, each with its own ``FROM_STEP``.
+        ``RUNNING`` and ``FAILED`` parents are polled and their counters are updated in memory.
+        Only ``RUNNING`` parents persist edge satisfaction here, ``FAILED`` parents are
+        reconciled by the final pass in :meth:`update_list`.
 
         :param persist: If False, do not write edge satisfaction to the database.
         :return: True if any checkpoint counter changed, False otherwise.
@@ -3286,9 +3296,9 @@ class JobList:
             if step != previous_step:
                 job.current_checkpoint_step = step
                 changed = True
-            # Reconcile every RUNNING/FAILED parent, even when its children are not loaded.
+            # Reconcile every RUNNING parent early, even when its children are not loaded.
             # On a partial load the in-memory graph has no edge to them, but the DB does.
-            if persist and not self.disable_save:
+            if job.status == Status.RUNNING and persist and not self.disable_save:
                 pending.append((job.name, Status.VALUE_TO_KEY.get(job.status, ''), step))
         if pending:
             self.dbmanager.update_outgoing_edges_satisfied_batch(pending)
@@ -3321,6 +3331,26 @@ class JobList:
 
         return non_completed, completed
 
+    def _parents_satisfied(self, job: Job) -> bool:
+        """Return whether every parent of a job satisfies its incoming edge condition.
+
+        Parents without a graph edge fall back to the default start condition.
+
+        :param job: Job whose parents are evaluated.
+        :return: True if the job has no parents or every parent edge is satisfied, False otherwise.
+        """
+        for parent in job.parents:
+            edge: dict[str, Any] = {}
+            if self.graph.has_edge(parent.name, job.name):
+                edge = self.graph.edges[parent.name, job.name]
+            if not is_edge_satisfied(
+                parent.status,
+                edge.get("accepted_statuses", DEFAULT_START_CONDITION),
+                edge.get("from_step", 0),
+                parent.current_checkpoint_step,
+            ):
+                return False
+        return True
 
     def recover_logs(self, from_db: bool = False) -> bool:
         """Update jobs' log recovered status.
@@ -3449,6 +3479,7 @@ class JobList:
         Update failed jobs, retrying them if possible or marking as FAILED.
 
         :param as_conf: Autosubmit configuration object.
+        :param persist: If False, do not write edge satisfaction to the database or remove old checkpoint files.
         :return: True if any job status was updated, False otherwise.
         """
         save = False
@@ -3465,8 +3496,7 @@ class JobList:
                 continue
             if job.fail_count < retrials:
                 job.inc_fail_count()
-                tmp = [parent for parent in job.parents if parent.status == Status.COMPLETED]
-                if len(tmp) == len(job.parents):
+                if self._parents_satisfied(job):
                     aux_job_delay = 0
                     if job.delay_retrials:
                         if "+" == str(job.delay_retrials)[0] or "*" == str(job.delay_retrials)[0]:
@@ -3505,36 +3535,24 @@ class JobList:
         return save
 
     def _sync_completed_jobs(self, persist: bool = True) -> bool:
-        """Synchronize jobs with parents' completion status. If
+        """Reset completed synchronize jobs whose parents no longer satisfy their edges.
 
+        A completed job with ``synchronize`` enabled goes back to ``WAITING`` when any parent
+        edge is not satisfied, so the next iteration waits for its parents again.
+
+        :param persist: If False, do not write edge satisfaction to the database or remove old checkpoint files.
         :return: True if any job status was updated, False otherwise.
         """
         save = False
         for job in self.get_completed():
             if job.synchronize is not None and len(str(job.synchronize)) > 0:
-                tmp = [parent for parent in job.parents if parent.status == Status.COMPLETED]
-                if len(tmp) != len(job.parents):
-                    tmp2 = [parent for parent in job.parents if
-                            parent.status == Status.COMPLETED or
-                            parent.status == Status.SKIPPED or parent.status == Status.FAILED]
-                    if len(tmp2) == len(job.parents):
-                        for parent in job.parents:
-                            if parent.status != Status.COMPLETED:
-                                job.status = Status.WAITING
-                                save = True
-                                job.begin_new_attempt(persist=persist)
-                                if persist:
-                                    self.reset_outgoing_edges_satisfied(job.name)
-                                Log.debug(
-                                    f"Resetting sync job: {job.name} status to: WAITING for parents completion...")
-                                break
-                    else:
-                        job.status = Status.WAITING
-                        save = True
-                        job.begin_new_attempt(persist=persist)
-                        if persist:
-                            self.reset_outgoing_edges_satisfied(job.name)
-                        Log.debug(f"Resetting sync job: {job.name} status to: WAITING for parents completion...")
+                if not self._parents_satisfied(job):
+                    job.status = Status.WAITING
+                    save = True
+                    job.begin_new_attempt(persist=persist)
+                    if persist:
+                        self.reset_outgoing_edges_satisfied(job.name)
+                    Log.debug(f"Resetting sync job: {job.name} status to: WAITING for parents completion...")
         return save
 
     def _update_waiting_and_delayed_jobs(self) -> bool:

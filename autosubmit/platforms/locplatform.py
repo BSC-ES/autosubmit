@@ -44,7 +44,6 @@ class LocalPlatform(ParamikoPlatform):
         ParamikoPlatform.__init__(self, expid, name, config, auth_password=auth_password)
         self.cancel_cmd = None
         self.mkdir_cmd = None
-        self.del_cmd = None
         self.get_cmd = None
         self.put_cmd = None
         self._checkhost_cmd = None
@@ -98,7 +97,6 @@ class LocalPlatform(ParamikoPlatform):
         self._checkhost_cmd = "echo 1"
         self.put_cmd = "cp -p"
         self.get_cmd = "cp"
-        self.del_cmd = "rm -f"
         self.mkdir_cmd = f"mkdir -p {self.remote_log_dir}"
 
 
@@ -292,18 +290,26 @@ class LocalPlatform(ParamikoPlatform):
                 sleep(sleeptime)
         return False
 
-    def delete_file(self, filename, del_cmd=False):
-        if del_cmd:
-            command = f"{self.del_cmd} {self.tmp_path / f'LOG_{self.expid}' / filename}"
-        else:
-            command = f"{self.del_cmd} {self.tmp_path / f'LOG_{self.expid}' / filename}"
-            command += f" ; {self.del_cmd} {self.tmp_path / filename}"
-        try:
-            subprocess.check_call(command, shell=True)
-        except subprocess.CalledProcessError:
-            Log.debug(f"Could not remove file {self.tmp_path / filename}")
-            return False
-        return True
+    def delete_file(self, filename: str) -> bool:
+        """Delete a file from the log directory and the temporary directory.
+
+        Both candidate paths are removed when present. Missing paths are ignored.
+
+        :param filename: Name of the file to delete.
+        :return: True when no removal failed, False when a path could not be removed.
+        """
+        paths = [
+            self.tmp_path / f"LOG_{self.expid}" / filename,
+            self.tmp_path / filename,
+        ]
+        failed = False
+        for path in paths:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as error:
+                Log.debug(f"Could not remove file {path}: {error}")
+                failed = True
+        return not failed
 
     def move_file(self, src: str, dest: str, must_exist: bool=False) -> bool:
         """Moves a file on the platform (includes .err and .out)

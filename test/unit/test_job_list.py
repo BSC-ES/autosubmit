@@ -17,6 +17,7 @@
 
 import datetime
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -123,25 +124,44 @@ def test_save_jobs_persists_current_checkpoint_step(as_conf):
     assert row["checkpoint_attempt"] == 4
 
 
-def test_sync_completed_jobs_resets_outgoing_edges(as_conf):
-    """A COMPLETED job that goes back to WAITING resets its outgoing edges."""
+@pytest.mark.parametrize(
+    "parent_status, accepted_statuses, from_step, parent_step, expected_status",
+    [
+        (Status.SKIPPED, DEFAULT_START_CONDITION, 0, 0, Status.COMPLETED),
+        (Status.RUNNING, "RUNNING", 1, 0, Status.WAITING),
+    ],
+    ids=["parent-skipped-succeeded", "parent-running-from-step-pending"],
+)
+def test_sync_completed_jobs_parent_edges(
+        as_conf, parent_status, accepted_statuses, from_step, parent_step, expected_status
+):
+    """A completed synchronize job resets only when a parent edge is unsatisfied."""
     job_list = JobList("a000", as_conf, YAMLParserFactory())
     job = Job("sync", 1, Status.COMPLETED, 0)
     job.synchronize = "true"
-    parent = Job("parent", 2, Status.RUNNING, 0)
-    job.parents.add(parent)
-    job_list.graph.add_node(job.name, job=job)
-    job_list.graph.add_node(parent.name, job=parent)
-    job_list.dbmanager.save_edges([{
+    parent = Job("parent", 2, parent_status, 0)
+    parent.current_checkpoint_step = parent_step
+    child = Job("child", 3, Status.WAITING, 0)
+    for item in (parent, job, child):
+        job_list.add_job(item)
+    job_list._add_edge_and_parent({
+        "e_from": "parent", "e_to": "sync",
+        "accepted_statuses": accepted_statuses, "from_step": from_step, "is_satisfied": False,
+    })
+    job_list._add_edge_and_parent({
         "e_from": "sync", "e_to": "child",
         "accepted_statuses": DEFAULT_START_CONDITION, "from_step": 0, "is_satisfied": True,
-    }])
+    })
+    job_list.save_edges()
     structure = job_list.dbmanager.table_registry.get(ExperimentStructureTable.name)
 
-    assert job_list._sync_completed_jobs() is True
+    assert job_list._sync_completed_jobs() is (expected_status == Status.WAITING)
 
+    assert job.status == expected_status
+    expected_satisfied = expected_status == Status.COMPLETED
+    assert job_list.graph.edges["sync", "child"]["is_satisfied"] is expected_satisfied
     edge = job_list.dbmanager.select_where_with_columns(structure, {"e_from": "sync"})[0]
-    assert dict(edge)["is_satisfied"] is False
+    assert dict(edge)["is_satisfied"] is expected_satisfied
 
 
 def test_get_status_counts(as_conf, setup_job_list, tmp_path):
@@ -604,40 +624,32 @@ def test_unload_after_confirmed_recovery(setup_job_list):
     assert job.name not in job_list.graph.nodes
 
 
-def test_vertical_job_not_externally_retried(setup_job_list, as_conf):
-    """Verify vertical wrapper inner jobs are not retried externally after wrapper finishes."""
+@pytest.mark.parametrize(
+    "fail_count, expected_status",
+    [
+        (1, Status.FAILED),
+        (0, Status.READY),
+    ],
+    ids=["retried-in-wrapper", "never-ran"],
+)
+def test_vertical_wrapper_retry_guard(setup_job_list, as_conf, fail_count, expected_status):
+    """Vertical wrapper inner jobs are not retried externally after the wrapper retried them."""
     jobs, _, job_list = setup_job_list
     job = jobs[3]  # job4, originally FAILED
     job.status = Status.FAILED
-    job.fail_count = 1
+    job.fail_count = fail_count
     job.retrials = 3
     job.wrapper_type = "vertical"
     job.packed = False
     job.id = 123
     job.section = "TEST"
-    as_conf.experiment_data["JOBS"]["TEST"] = {}
+    as_conf.experiment_data["JOBS"]["TEST"] = {"RETRIALS": "3"}
     # Simulate wrapper is gone
     job_list.job_package_map = {}
-    job_list._update_failed_jobs(as_conf)
-    assert job.status == Status.FAILED
 
+    assert job_list._update_failed_jobs(as_conf) is True
 
-def test_vertical_job_with_zero_fail_count_can_be_retried(setup_job_list, as_conf):
-    """Verify vertical jobs that never ran (fail_count=0) can still be retried externally."""
-    jobs, _, job_list = setup_job_list
-    job = jobs[3]  # job4, originally FAILED
-    job.status = Status.FAILED
-    job.fail_count = 0
-    job.retrials = 3
-    job.wrapper_type = "vertical"
-    job.packed = False
-    job.id = 123
-    job.section = "TEST"
-    as_conf.experiment_data["JOBS"]["TEST"] = {}
-    job_list.job_package_map = {}
-    job_list._update_failed_jobs(as_conf)
-    # fail_count=0 means wrapper never processed it; external retry is allowed
-    assert job.status in (Status.READY, Status.DELAYED, Status.WAITING, Status.FAILED)
+    assert job.status == expected_status
 
 
 @pytest.mark.parametrize(
@@ -1294,12 +1306,10 @@ def test_recompute_checkpoint_limits(as_conf, edges):
         assert child.max_checkpoint_step == 0
 
 
-def test_retry_resets_parent_checkpoint_step(mocker):
+def test_retry_resets_parent_checkpoint_step(as_conf):
     """A retried parent starts its checkpoint counter from zero again."""
-    as_conf = mocker.MagicMock()
-    as_conf.jobs_data = {"SIM": {}}
-    as_conf.get_retrials.return_value = 1
-    as_conf.get_delay_retry_time.return_value = "0"
+    as_conf.experiment_data["JOBS"] = {"SIM": {}}
+    as_conf.experiment_data["CONFIG"] = {"RETRIALS": "1", "DELAY_RETRY_TIME": "0"}
     job_list = JobList("a000", as_conf, YAMLParserFactory())
     parent = Job("parent", 1, Status.FAILED, 0)
     parent.section = "SIM"
@@ -1307,68 +1317,171 @@ def test_retry_resets_parent_checkpoint_step(mocker):
     parent.retrials = 1
     parent.current_checkpoint_step = 2
     parent.max_checkpoint_step = 2
-    job_list.graph.add_node(parent.name, job=parent)
-    mocker.patch.object(job_list, "get_failed", return_value=[parent])
-    mocker.patch.object(job_list, "is_wrapper_still_running", return_value=False)
-    reset = mocker.patch.object(job_list.dbmanager, "reset_outgoing_edges_satisfied")
+    child = Job("child", 2, Status.WAITING, 0)
+    for item in (parent, child):
+        job_list.add_job(item)
+    job_list._add_edge_and_parent({
+        "e_from": "parent", "e_to": "child",
+        "accepted_statuses": "RUNNING", "from_step": 1, "is_satisfied": True,
+    })
+    job_list.save_edges()
+    structure = job_list.dbmanager.table_registry.get(ExperimentStructureTable.name)
 
     job_list._update_failed_jobs(as_conf)
 
     assert parent.current_checkpoint_step == 0
     assert parent.checkpoint_attempt == 1
-    reset.assert_called_once_with("parent")
+    assert job_list.graph.edges["parent", "child"]["is_satisfied"] is False
+    edge = job_list.dbmanager.select_where_with_columns(structure, {"e_from": "parent"})[0]
+    assert dict(edge)["is_satisfied"] is False
 
 
-def test_update_list_dry_run_does_not_write_edges(mocker):
-    """persist_edges=False must not touch the edge satisfaction tables."""
-    as_conf = mocker.MagicMock()
-    as_conf.jobs_data = {"SIM": {}}
-    as_conf.get_retrials.return_value = 1
-    as_conf.get_delay_retry_time.return_value = "0"
+def test_reset_outgoing_edges_satisfied_updates_edges(as_conf):
+    """Resetting a parent clears the stored and in-memory outgoing edge flags."""
     job_list = JobList("a000", as_conf, YAMLParserFactory())
     parent = Job("parent", 1, Status.FAILED, 0)
-    parent.section = "SIM"
-    parent.fail_count = 0
-    parent.retrials = 1
-    job_list.graph.add_node(parent.name, job=parent)
-    update = mocker.patch.object(job_list.dbmanager, "update_outgoing_edges_satisfied")
-    reset = mocker.patch.object(job_list.dbmanager, "reset_outgoing_edges_satisfied")
+    child = Job("child", 2, Status.WAITING, 0)
+    for item in (parent, child):
+        job_list.add_job(item)
+    job_list._add_edge_and_parent({
+        "e_from": "parent", "e_to": "child",
+        "accepted_statuses": DEFAULT_START_CONDITION, "from_step": 0, "is_satisfied": True,
+    })
+    job_list.save_edges()
+    structure = job_list.dbmanager.table_registry.get(ExperimentStructureTable.name)
 
-    job_list.update_list(as_conf, from_set_status=True, persist_edges=False)
+    job_list.reset_outgoing_edges_satisfied("absent")
+    job_list.reset_outgoing_edges_satisfied(child.name)
+    assert job_list.graph.edges["parent", "child"]["is_satisfied"] is True
 
-    update.assert_not_called()
-    reset.assert_not_called()
+    job_list.reset_outgoing_edges_satisfied(parent.name)
+
+    assert job_list.graph.edges["parent", "child"]["is_satisfied"] is False
+    edge = job_list.dbmanager.select_where_with_columns(structure, {"e_from": "parent"})[0]
+    assert dict(edge)["is_satisfied"] is False
 
 
-def test_update_list_reconciles_final_job_with_unloaded_children(as_conf):
-    """A final job updates its DB edges even when its children are not in the graph."""
+def test_reset_outgoing_edges_satisfied_is_noop_when_disabled(as_conf):
+    """Resetting outgoing edges is a no-op when saving is disabled."""
+    job_list = JobList("a000", as_conf, YAMLParserFactory(), disable_save=True)
+    parent = Job("parent", 1, Status.FAILED, 0)
+    child = Job("child", 2, Status.WAITING, 0)
+    for item in (parent, child):
+        job_list.add_job(item)
+    job_list._add_edge_and_parent({
+        "e_from": "parent", "e_to": "child",
+        "accepted_statuses": DEFAULT_START_CONDITION, "from_step": 0, "is_satisfied": True,
+    })
+
+    job_list.reset_outgoing_edges_satisfied(parent.name)
+
+    assert job_list.graph.edges["parent", "child"]["is_satisfied"] is True
+
+
+@pytest.mark.parametrize("from_set_status", [False, True], ids=["update-list", "set-status"])
+def test_update_list_dry_run_does_not_write_edges(as_conf, from_set_status):
+    """persist_edges=False must not touch the edge satisfaction tables."""
+    as_conf.experiment_data["JOBS"] = {"SIM": {}}
+    as_conf.experiment_data["CONFIG"] = {"RETRIALS": "0"}
     job_list = JobList("a000", as_conf, YAMLParserFactory())
-    job = Job("parent", 1, Status.COMPLETED, 0)
+    for name, status in (("done", Status.COMPLETED), ("running", Status.RUNNING)):
+        job = Job(name, name, status, 0)
+        job.section = "SIM"
+        job_list.add_job(job)
+    job_list.dbmanager.save_edges([
+        {
+            "e_from": "done", "e_to": "final_child",
+            "accepted_statuses": DEFAULT_START_CONDITION, "from_step": 0, "is_satisfied": False,
+        },
+        {
+            "e_from": "running", "e_to": "running_child",
+            "accepted_statuses": "RUNNING", "from_step": 0, "is_satisfied": False,
+        },
+    ])
+    structure = job_list.dbmanager.table_registry.get(ExperimentStructureTable.name)
+
+    job_list.update_list(as_conf, from_set_status=from_set_status, persist_edges=False)
+
+    for parent_name in ("done", "running"):
+        edge = job_list.dbmanager.select_where_with_columns(structure, {"e_from": parent_name})[0]
+        assert dict(edge)["is_satisfied"] is False
+
+
+@pytest.mark.parametrize(
+    "status, accepted_statuses, expected_satisfied",
+    [
+        (Status.COMPLETED, DEFAULT_START_CONDITION, True),
+        (Status.SKIPPED, DEFAULT_START_CONDITION, True),
+        (Status.FAILED, "FINISHED", True),
+        (Status.FAILED, "COMPLETED", False),
+    ],
+    ids=["completed", "skipped", "failed-accepted", "failed-not-accepted"],
+)
+def test_update_list_reconciles_final_job_with_unloaded_children(
+        as_conf, status, accepted_statuses, expected_satisfied
+):
+    """A final job reconciles its DB edges by the edge condition with unloaded children."""
+    as_conf.experiment_data["JOBS"]["SIM"] = {}
+    as_conf.experiment_data["CONFIG"] = {"RETRIALS": "0"}
+    job_list = JobList("a000", as_conf, YAMLParserFactory())
+    job = Job("parent", 1, status, 0)
+    job.section = "SIM"
     job_list.graph.add_node(job.name, job=job)
     job_list.dbmanager.save_edges([{
         "e_from": "parent", "e_to": "child",
-        "accepted_statuses": DEFAULT_START_CONDITION, "from_step": 0, "is_satisfied": False,
+        "accepted_statuses": accepted_statuses, "from_step": 0, "is_satisfied": False,
     }])
     structure = job_list.dbmanager.table_registry.get(ExperimentStructureTable.name)
 
     job_list.update_list(as_conf, store_change=False, from_set_status=True)
 
     edge = job_list.dbmanager.select_where_with_columns(structure, {"e_from": "parent"})[0]
-    assert dict(edge)["is_satisfied"] is True
+    assert dict(edge)["is_satisfied"] is expected_satisfied
 
 
 def test_refresh_reconciles_running_job_with_unloaded_children(as_conf):
-    """A RUNNING parent updates its DB edges even when its children are not in the graph."""
+    """A RUNNING parent persists its checkpoint step early even with unloaded children."""
     job_list = JobList("a000", as_conf, YAMLParserFactory())
     job = Job("parent", 1, Status.RUNNING, 0)
+    job.current_checkpoint_step = 1
     job_list.graph.add_node(job.name, job=job)
     job_list.dbmanager.save_edges([{
         "e_from": "parent", "e_to": "child",
-        "accepted_statuses": "RUNNING", "from_step": 0, "is_satisfied": False,
+        "accepted_statuses": "RUNNING", "from_step": 1, "is_satisfied": False,
     }])
     structure = job_list.dbmanager.table_registry.get(ExperimentStructureTable.name)
 
     job_list._refresh_checkpoint_steps()
+
+    edge = job_list.dbmanager.select_where_with_columns(structure, {"e_from": "parent"})[0]
+    assert dict(edge)["is_satisfied"] is True
+
+
+def test_failed_checkpoint_step_waits_for_update_list(as_conf, mocker):
+    """A FAILED parent checkpoint step is persisted only by the update_list reconciliation."""
+    as_conf.experiment_data["JOBS"]["SIM"] = {}
+    as_conf.experiment_data["CONFIG"] = {"RETRIALS": "0"}
+    job_list = JobList("a000", as_conf, YAMLParserFactory())
+    job = Job("parent", 1, Status.FAILED, 0)
+    job.section = "SIM"
+    job.max_checkpoint_step = 1
+    platform = mocker.MagicMock()
+    platform.connected = True
+    platform.check_file_exists.return_value = True
+    job.platform = platform
+    job_list.graph.add_node(job.name, job=job)
+    job_list.dbmanager.save_edges([{
+        "e_from": "parent", "e_to": "child",
+        "accepted_statuses": "FAILED", "from_step": 1, "is_satisfied": False,
+    }])
+    structure = job_list.dbmanager.table_registry.get(ExperimentStructureTable.name)
+
+    assert job_list._refresh_checkpoint_steps() is True
+    assert job.current_checkpoint_step == 1
+    edge = job_list.dbmanager.select_where_with_columns(structure, {"e_from": "parent"})[0]
+    assert dict(edge)["is_satisfied"] is False
+
+    job_list.update_list(as_conf, store_change=False, from_set_status=False)
 
     edge = job_list.dbmanager.select_where_with_columns(structure, {"e_from": "parent"})[0]
     assert dict(edge)["is_satisfied"] is True
@@ -1433,24 +1546,31 @@ def test_collect_update_changes_duplicate_lines_last_wins(as_conf, mocker):
 
 
 @pytest.fixture
-def failed_job(mocker):
-    """Build a FAILED job and the JobList/as_conf pair ``_update_failed_jobs`` needs."""
-    def _build(delay_retry_time="0", fail_count=0, retrials=4, parents=None, wrapper_type=None):
+def failed_job(as_conf):
+    """Build a FAILED job in a real JobList with optional graph parent edges."""
+    def _build(delay_retry_time="0", fail_count=0, retrials=4, parents=None):
+        as_conf.experiment_data["JOBS"] = {"SIM": {}}
+        as_conf.experiment_data["CONFIG"] = {
+            "RETRIALS": str(retrials),
+            "DELAY_RETRY_TIME": delay_retry_time,
+        }
         job = Job("t000_SIM", "1", Status.FAILED, 0)
         job.section = "SIM"
-        job.parents = parents or set()
         job.fail_count = fail_count
-        job.delay_retrials = None
-        job.wrapper_type = wrapper_type
-
-        as_conf = mocker.MagicMock()
-        as_conf.jobs_data = {"SIM": {}}
-        as_conf.get_retrials.return_value = retrials
-        as_conf.get_delay_retry_time.return_value = delay_retry_time
-
-        job_list = mocker.MagicMock()
-        job_list.get_failed.return_value = [job]
-        job_list.is_wrapper_still_running.return_value = False
+        job_list = JobList("a000", as_conf, YAMLParserFactory(), disable_save=True)
+        job_list.add_job(job)
+        for index, (parent_status, accepted_statuses, from_step, parent_step) in enumerate(parents or []):
+            parent = Job(f"t000_INI_{index}", "2", parent_status, 0)
+            parent.section = "SIM"
+            parent.current_checkpoint_step = parent_step
+            job_list.add_job(parent)
+            job_list._add_edge_and_parent({
+                "e_from": parent.name,
+                "e_to": job.name,
+                "accepted_statuses": accepted_statuses,
+                "from_step": from_step,
+                "is_satisfied": False,
+            })
         return job_list, as_conf, job
 
     return _build
@@ -1467,45 +1587,98 @@ def failed_job(mocker):
     ],
     ids=["constant", "linear", "exponential", "linear_single_digit", "exponential_single_digit"],
 )
-def test_delay_retry_time_matches_documented_sequence(failed_job, delay_retry_time, expected):
+def test_delay_retry_time_matches_documented_sequence(
+        failed_job, mocker, delay_retry_time, expected
+):
     """DELAY_RETRY_TIME must produce the sequences documented in the configuration reference."""
+    fixed_now = datetime.datetime(2020, 1, 1)
+
+    class FrozenDatetime(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now
+
+    mocker.patch(
+        "autosubmit.job.job_list.datetime",
+        SimpleNamespace(datetime=FrozenDatetime, timedelta=datetime.timedelta),
+    )
     job_list, as_conf, job = failed_job(delay_retry_time, retrials=len(expected) + 1)
     delays = []
     for _ in expected:
-        before = datetime.datetime.now()
-        JobList._update_failed_jobs(job_list, as_conf)
-        delays.append(round((job.delay_end - before).total_seconds()))
+        job.status = Status.FAILED
+        job_list._update_failed_jobs(as_conf)
+        delays.append(round((job.delay_end - fixed_now).total_seconds()))
     assert delays == expected
 
 
 def test_zero_delay_sets_job_to_ready(failed_job):
     """A job with no delay configured is retried immediately."""
     job_list, as_conf, job = failed_job("0")
-    assert JobList._update_failed_jobs(job_list, as_conf) is True
+    assert job_list._update_failed_jobs(as_conf) is True
     assert job.status == Status.READY
     assert job.id is None
 
 
-def test_job_waits_for_uncompleted_parents(failed_job):
-    """A failed job whose parents are not all COMPLETED goes back to WAITING."""
-    job_list, as_conf, job = failed_job(parents={Job("t000_INI", "2", Status.FAILED, 0)})
-    assert JobList._update_failed_jobs(job_list, as_conf) is True
+@pytest.mark.parametrize(
+    "parent_status, accepted_statuses, from_step, parent_step, expected_status",
+    [
+        (Status.SKIPPED, DEFAULT_START_CONDITION, 0, 0, Status.READY),
+        (Status.FAILED, "FINISHED", 0, 0, Status.READY),
+        (Status.FAILED, DEFAULT_START_CONDITION, 0, 0, Status.WAITING),
+        (Status.RUNNING, "RUNNING", 1, 0, Status.WAITING),
+        (Status.RUNNING, "RUNNING", 1, 1, Status.READY),
+    ],
+    ids=[
+        "parent-skipped-succeeded",
+        "parent-failed-finished",
+        "parent-failed-succeeded",
+        "parent-running-from-step-pending",
+        "parent-running-from-step-reached",
+    ],
+)
+def test_failed_job_parent_edges(
+        failed_job, parent_status, accepted_statuses, from_step, parent_step, expected_status
+):
+    """A failed retry runs only when every parent edge is satisfied."""
+    job_list, as_conf, job = failed_job(
+        parents=[(parent_status, accepted_statuses, from_step, parent_step)],
+    )
+    assert job_list._update_failed_jobs(as_conf) is True
+    assert job.status == expected_status
+
+
+@pytest.mark.parametrize(
+    "parent_status, expected_status",
+    [
+        (Status.SKIPPED, Status.READY),
+        (Status.FAILED, Status.WAITING),
+    ],
+    ids=["skipped-default-satisfied", "failed-default-unsatisfied"],
+)
+def test_failed_job_parent_without_edge_uses_default(failed_job, parent_status, expected_status):
+    """Parents without a graph edge use the default start condition."""
+    job_list, as_conf, job = failed_job()
+    job.add_parent(Job("t000_INI", "2", parent_status, 0))
+    assert job_list._update_failed_jobs(as_conf) is True
+    assert job.status == expected_status
+
+
+def test_failed_job_waits_with_one_unsatisfied_parent(failed_job):
+    """The retry contract requires every parent edge to be satisfied."""
+    job_list, as_conf, job = failed_job(parents=[
+        (Status.SKIPPED, DEFAULT_START_CONDITION, 0, 0),
+        (Status.RUNNING, DEFAULT_START_CONDITION, 0, 0),
+    ])
+    assert job_list._update_failed_jobs(as_conf) is True
     assert job.status == Status.WAITING
 
 
 def test_job_stays_failed_when_retrials_are_exhausted(failed_job):
     """Once fail_count reaches RETRIALS the job is not retried again."""
     job_list, as_conf, job = failed_job(fail_count=4, retrials=4)
-    assert JobList._update_failed_jobs(job_list, as_conf) is True
+    assert job_list._update_failed_jobs(as_conf) is True
     assert job.status == Status.FAILED
     assert job.fail_count == 4
-
-
-def test_vertical_wrapper_inner_job_is_not_retried(failed_job):
-    """Vertical wrapper inner jobs are retried by the wrapper, not externally."""
-    job_list, as_conf, job = failed_job(fail_count=1, wrapper_type="vertical")
-    assert JobList._update_failed_jobs(job_list, as_conf) is True
-    assert job.status == Status.FAILED
 
 
 @pytest.mark.parametrize("unparsed_jobs,expected", [
