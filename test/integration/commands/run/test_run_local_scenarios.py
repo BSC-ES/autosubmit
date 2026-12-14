@@ -14,6 +14,7 @@
 #
 # You should have received a copy of the GNU General Public License
 # along with Autosubmit.  If not, see <http://www.gnu.org/licenses/>.
+import sqlite3
 import sys
 
 from multiprocessing import Process
@@ -800,3 +801,57 @@ def test_build_and_connect_platform_local(autosubmit_exp, general_data):
     assert isinstance(plat, LocalPlatform)
     assert plat.type == "local"
     assert plat.connected
+
+
+def test_section_totaljobs_does_not_block_unrelated_jobs(
+        autosubmit_exp,
+        prepare_scratch,
+        general_data: dict,
+):
+    """A section TOTALJOBS limit does not wait for unrelated active jobs."""
+    yaml = YAML(typ='rt')
+    jobs_data = dedent("""\
+        JOBS:
+            SLOW:
+                SCRIPT: |
+                    sleep 5
+                PLATFORM: LOCAL
+                RUNNING: once
+                wallclock: 00:05
+            GATE:
+                SCRIPT: |
+                    sleep 1
+                PLATFORM: LOCAL
+                RUNNING: once
+                wallclock: 00:05
+            LIMITED:
+                SCRIPT: |
+                    sleep 1
+                PLATFORM: LOCAL
+                RUNNING: once
+                wallclock: 00:05
+                DEPENDENCIES:
+                    GATE: {}
+                TOTALJOBS: 1
+    """)
+    as_exp = autosubmit_exp(experiment_data=general_data | yaml.load(jobs_data), include_jobs=False, create=True)
+    prepare_scratch(expid=as_exp.expid)
+    as_conf = as_exp.as_conf
+    as_conf.set_last_as_command('run')
+
+    exit_code = as_exp.autosubmit.run_experiment(expid=as_exp.expid)
+
+    assert exit_code == 0
+    db_path = Path(as_conf.basic_config.LOCAL_ROOT_DIR) / 'metadata' / 'data' / f'job_data_{as_exp.expid}.db'
+    with sqlite3.connect(db_path) as conn:
+        rows = conn.execute("SELECT job_name, submit, finish FROM job_data").fetchall()
+    times: dict[str, tuple[int, int]] = {}
+    for job_name, submit, finish in rows:
+        for suffix in ('_GATE', '_LIMITED', '_SLOW'):
+            if job_name.endswith(suffix):
+                times[suffix[1:]] = (int(submit), int(finish))
+    assert set(times) == {'GATE', 'LIMITED', 'SLOW'}
+    gate_finish = times['GATE'][1]
+    limited_submit = times['LIMITED'][0]
+    assert gate_finish <= limited_submit
+    assert limited_submit < times['SLOW'][1]

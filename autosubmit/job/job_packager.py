@@ -69,10 +69,6 @@ class JobPackager(object):
         self.special_variables = dict()
         self.wrappers_with_error = {}
 
-        self.running_jobs_len = None
-        self.queuing_jobs_len = None
-        self.waiting_jobs_len = None
-
         # TODO: Add default values
         # Wrapper building starts here
         for wrapper_section, wrapper_data in self._as_config.experiment_data.get("WRAPPERS", {}).items():
@@ -626,20 +622,29 @@ class JobPackager(object):
         running_by_id = dict()
         for running_job in running_jobs:
             running_by_id[running_job.id] = running_job
-        self.running_jobs_len = len(running_by_id.keys())
 
         queued_by_id = dict()
         for queued_job in queuing_jobs:
             queued_by_id[queued_job.id] = queued_job
-        self.queuing_jobs_len = len(list(queued_by_id.keys()))
 
         submitted_jobs = jobs_list.get_submitted(platform)
         submitted_by_id = dict()
         for submitted_job in submitted_jobs:
             submitted_by_id[submitted_job.id] = submitted_job
-        submitted_jobs_len = len(list(submitted_by_id.keys()))
 
-        self.waiting_jobs = submitted_jobs_len + self.queuing_jobs_len
+        self._section_active_job_ids = collections.defaultdict(set)
+        self._section_waiting_job_ids = collections.defaultdict(set)
+        for queuing_job in queuing_jobs:
+            self._section_active_job_ids[queuing_job.section].add(queuing_job.id)
+            self._section_waiting_job_ids[queuing_job.section].add(queuing_job.id)
+        for submitted_job in submitted_jobs:
+            self._section_active_job_ids[submitted_job.section].add(submitted_job.id)
+            self._section_waiting_job_ids[submitted_job.section].add(submitted_job.id)
+        for running_job in running_jobs:
+            self._section_active_job_ids[running_job.section].add(running_job.id)
+
+        self.active_jobs = len(set(submitted_by_id) | set(queued_by_id) | set(running_by_id))
+        self.waiting_jobs = len(set(submitted_by_id) | set(queued_by_id))
 
         total_jobs_limit = (
             float("inf")
@@ -661,11 +666,9 @@ class JobPackager(object):
         # .total_jobs is defined in each section of platforms_.yml, if not from there, it comes form autosubmit_.yml
         # .total_jobs Maximum number of jobs at the same time
         if job is not None and job.total_jobs and platform.total_jobs and int(job.total_jobs) != int(platform.total_jobs):
-            self._max_jobs_to_submit = int(job.total_jobs) - int(self.queuing_jobs_len)
+            self._max_jobs_to_submit = int(job.total_jobs) - self.active_jobs
         else:
-            self._max_jobs_to_submit = total_jobs_limit - int(self.queuing_jobs_len)
-        # Subtracting running jobs
-        self._max_jobs_to_submit = self._max_jobs_to_submit - self.running_jobs_len
+            self._max_jobs_to_submit = total_jobs_limit - self.active_jobs
         self._max_jobs_to_submit = self._max_jobs_to_submit if self._max_jobs_to_submit > 0 else 0
         self.max_jobs = min(self._max_wait_jobs_to_submit, self._max_jobs_to_submit)
 
@@ -688,12 +691,14 @@ class JobPackager(object):
                     event.set()
 
             if job.section not in section_jobs_to_submit:  # This is to fix TOTAL_JOBS when is set at job_level # Only for non-wrapped jobs
+                section_active_jobs = len(self._section_active_job_ids[job.section])
+                section_waiting_jobs = len(self._section_waiting_job_ids[job.section])
                 if job.platform.max_waiting_jobs is not None and int(job.max_waiting_jobs) != int(job.platform.max_waiting_jobs):
-                    section_max_wait_jobs_to_submit = int(job.max_waiting_jobs) - int(self.waiting_jobs)
+                    section_max_wait_jobs_to_submit = int(job.max_waiting_jobs) - section_waiting_jobs
                 else:
                     section_max_wait_jobs_to_submit = None
                 if job.platform.total_jobs is not None and int(job.total_jobs) != int(job.platform.total_jobs):
-                    section_max_jobs_to_submit = int(job.total_jobs) - self.queuing_jobs_len - self.running_jobs_len
+                    section_max_jobs_to_submit = int(job.total_jobs) - section_active_jobs
                 else:
                     section_max_jobs_to_submit = None
 
@@ -702,10 +707,9 @@ class JobPackager(object):
                 if section_max_wait_jobs_to_submit is None:
                     section_max_wait_jobs_to_submit = self._max_wait_jobs_to_submit
 
-                section_jobs_to_submit = {job.section: min(section_max_wait_jobs_to_submit, section_max_jobs_to_submit)}
-                section_jobs_to_submit[job.section] = 0 if section_jobs_to_submit[job.section] < 0 else \
-                    section_jobs_to_submit[job.section]
-                Log.result(f"Section:{job.section} can submit {section_jobs_to_submit[job.section]} jobs at this time")
+                section_limit = max(0, min(section_max_wait_jobs_to_submit, section_max_jobs_to_submit))
+                section_jobs_to_submit[job.section] = section_limit
+                Log.result(f"Section:{job.section} can submit {section_limit} jobs at this time")
         jobs_to_submit = sorted(
             jobs_ready, key=lambda k: k.priority, reverse=True)
         jobs_to_wrap = self._divide_list_by_section(jobs_to_submit)
@@ -764,11 +768,10 @@ class JobPackager(object):
         # Now, prepare the packages for non-wrapper jobs
         for job in non_wrapped_jobs:
             job.wrapper_type = "Simple"
-            if job.section in section_jobs_to_submit:
-                if section_jobs_to_submit[job.section] <= 0:
-                    continue
-            elif max_jobs_to_submit <= 0:
+            if max_jobs_to_submit <= 0:
                 break
+            if job.section in section_jobs_to_submit and section_jobs_to_submit[job.section] <= 0:
+                continue
             if len(self._jobs_list.jobs_to_run_first) > 0:  # if user wants to run first some jobs, submit them first
                 if job not in self._jobs_list.jobs_to_run_first:
                     continue
