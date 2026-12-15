@@ -1,120 +1,162 @@
-# Copyright 2015-2026 Earth Sciences Department, BSC-CNS
-#
-# This file is part of Autosubmit.
-#
-# Autosubmit is free software: you can redistribute it and/or modify
-# it under the terms of the GNU General Public License as published by
-# the Free Software Foundation, either version 3 of the License, or
-# (at your option) any later version.
-#
-# Autosubmit is distributed in the hope that it will be useful,
-# but WITHOUT ANY WARRANTY; without even the implied warranty of
-# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
-# GNU General Public License for more details.
-#
-# You should have received a copy of the GNU General Public License
-# along with Autosubmit.  If not, see <http://www.gnu.org/licenses/>.
-
-import functools
 import inspect
-from collections import defaultdict
-from typing import Any, TypeVar
+from collections.abc import Iterable
 
-_C = TypeVar("_C")
+from autosubmit.config.configcommon import AutosubmitConfig
+from autosubmit.job.job import Job
+from autosubmit.job.job_list import JobList
+from autosubmit.platforms.platform import Platform
 
-PARAMETERS: dict[str, Any] = defaultdict(defaultdict)
-"""Global default dictionary holding a multi-level dictionary with the Autosubmit
-parameters. At the first level we have the parameter groups.
+CLASSES = (
+    Job,
+    JobList,
+    Platform,
+    AutosubmitConfig,
+)
 
-  - ``JOB``
+EXTRA_PARAMETERS: dict[str, dict[str, str]] = {
+    "JOB": {
+        "NUMMEMBERS": "Number of members of the experiment.",
+        "PROJDIR": "Project folder path.",
+        "ROOTDIR": "Experiment folder path.",
+    },
+    "EDGE": {
+        "CHUNK_END_DATE": "Chunk end date",
+        "CHUNK_END_DATE_LAST": "End date of the last chunk, i.e. the experiment end boundary. Available to any date-aware job (notably RUNNING: date jobs).",
+        "CHUNK_END_DAY": "Chunk end day.",
+        "CHUNK_END_HOUR": "Chunk end hour.",
+        "CHUNK_END_IN_DAYS": "Days passed from the start of the simulation until the end of the chunk.",
+        "CHUNK_END_MONTH": "Chunk end month.",
+        "CHUNK_END_YEAR": "Chunk end year.",
+        "CHUNK_FIRST": "True if the current chunk is the first, false otherwise.",
+        "CHUNK_LAST": "True if the current chunk is the last, false otherwise.",
+        "CHUNK_SECOND_TO_LAST_DATE": "Chunk second to last date.",
+        "CHUNK_SECOND_TO_LAST_DAY": "Chunk second to last day.",
+        "CHUNK_SECOND_TO_LAST_HOUR": "Chunk second to last hour.",
+        "CHUNK_SECOND_TO_LAST_MONTH": "Chunk second to last month.",
+        "CHUNK_SECOND_TO_LAST_YEAR": "Chunk second to last year.",
+        "CHUNK_START_DATE": "Chunk start date.",
+        "CHUNK_START_DAY": "Chunk start day.",
+        "CHUNK_START_HOUR": "Chunk start hour.",
+        "CHUNK_START_MONTH": "Chunk start month.",
+        "CHUNK_START_YEAR": "Chunk start year.",
+        "DAY_BEFORE": "Day before the start date.",
+        "LDATE": "Last date of the experiment (the run's final day, parallel to SDATE).",
+        "NOTIFY_ON": "Determine the job statuses you want to be notified.",
+        "PREV": "Days since start date at the chunk's start.",
+        "RUN_DAYS": "Chunk length in days",
+    },
+    "CONFIG": {
+        "AUTOSUBMIT_VERSION": "Current version of Autosubmit.",
+        "MAXWAITINGJOBS": "Maximum number of jobs permitted in the waiting status.",
+        "TOTALJOBS": "Total number of jobs in the workflow.",
+        "STATUS": "Sets the status of the job",
+    },
+    "DEFAULT": {
+        "CUSTOM_CONFIG": "Custom configuration location.",
+        "HPCARCH": "Default HPC platform name.",
+    },
+    "EXPERIMENT": {
+        "CALENDAR": "Calendar used for the experiment. Can be standard or noleap.",
+        "CHUNKSIZE": "Size of each chunk.",
+        "CHUNKSIZEUNIT": "Unit of the chunk size. Can be hour, day, month, or year.",
+        "DATELIST": "List of start dates",
+        "MEMBERS": "List of members.",
+        "NUMCHUNKS": "Number of chunks of the experiment.",
+    },
+    "PROJECT": {
+        "PROJECT_DESTINATION": "Folder to hold the project sources.",
+        "PROJECT_TYPE": "Type of the project.",
+    },
+}
 
-  - ``PLATFORM``
-  
-  - ``PROJECT``
-  
-Each entry in the ``PARAMETERS`` dictionary holds another default dictionary. Finally,
-the lower level in the dictionary has a ``key=value`` where ``key`` is the parameter
-name, and ``value`` the parameter documentation.
 
-These values are used to create the Sphinx documentation for variables, as well as
-to populate the comments in the Autosubmit YAML configuration files.
-"""
+def get_parameters(
+    classes: Iterable[type] | None = None,
+    extra: dict[str, dict[str, str]] | None = None,
+) -> dict[str, dict[str, str]]:
+    """Collect documented properties, grouped by their Autosubmit group."""
 
+    parameters: dict[str, dict[str, str]] = {}
 
-def autosubmit_parameters(cls=None, *, parameters: dict):
-    """Decorator for Autosubmit configuration parameters defined in a class.
+    for cls in CLASSES if classes is None else classes:
+        for name, attribute in vars(cls).items():
+            if not isinstance(attribute, property) or attribute.fget is None:
+                continue
 
-    This is useful for parameters that are not defined in a single function or
-    class (e.g. parameters that are created on-the-fly in functions)."""
+            doc = inspect.getdoc(attribute.fget)
+            if not doc:
+                continue
 
-    def wrap(cls: _C) -> _C:
-        parameters = wrap.parameters  # type: ignore
+            group, variable_names, description = parse_property_docstring(doc)
 
-        for group, group_parameters in parameters.items():
-            group = group.upper()
+            if not group:
+                continue
 
-            if group not in PARAMETERS:
-                PARAMETERS[group] = defaultdict(defaultdict)
+            # Use the property name when no custom parameter name is defined.
+            variable_names = variable_names or [name.upper()]
 
-            for parameter_name, parameter_value in group_parameters.items():
-                if parameter_name not in PARAMETERS[group]:
-                    PARAMETERS[group][parameter_name] = parameter_value.strip()
+            group_parameters = parameters.setdefault(group, {})
 
-        return cls
+            for variable_name in variable_names:
+                group_parameters[variable_name] = description
 
-    wrap.parameters = parameters  # type: ignore
+    # Merge additional parameters without sharing references to the original dictionaries.
+    additional_parameters = EXTRA_PARAMETERS if extra is None else extra
 
-    # NOTE: This is not reachable code, as the parameters must be defined!
-    # if cls is not None:
-    #     raise ValueError(f'You must provide a list of parameters')
+    for group, group_parameters in additional_parameters.items():
+        parameters.setdefault(group.upper(), {}).update(group_parameters)
 
-    return wrap
+    return parameters
 
 
-def autosubmit_parameter(func=None, *, name, group: str | None = None):
-    """Decorator for Autosubmit configuration parameters.
+def parse_property_docstring(
+    doc: str,
+) -> tuple[str | None, list[str] | None, str]:
+    """Extract the Autosubmit group, parameter names and description."""
 
-    Used to annotate properties of classes
+    group = None
+    variable_names = None
+    description_lines = []
 
-    :param func: wrapped function. Always ``None`` due to how we call the decorator.
-    :param name: parameter name.
-    :param group: group name. Default to caller module name.
-    """
-    if group is None:
-        stack = inspect.stack()
-        group = stack[1][0].f_locals['__qualname__'].rsplit('.', 1)[-1]
+    for line in doc.splitlines():
+        stripped = line.strip()
 
-    group = group.upper()
+        if stripped.startswith(":autosubmit-group:"):
+            group = stripped.partition(":autosubmit-group:")[2].strip().upper()
+            continue
 
-    if group not in PARAMETERS:
-        PARAMETERS[group] = defaultdict(defaultdict)
+        if stripped.startswith(":autosubmit-name:"):
+            raw_names = stripped.partition(":autosubmit-name:")[2].strip()
+            variable_names = parse_parameter_names(raw_names)
+            continue
 
-    names = name
-    if type(name) is not list:
-        names = [name]
+        description_lines.append(line)
 
-    for parameter_name in names:
-        if parameter_name not in PARAMETERS[group]:
-            PARAMETERS[group][parameter_name] = None
+    description = next(
+        (line.strip() for line in description_lines if line.strip()),
+        "",
+    )
 
-    def parameter_decorator(wrapped_func):
-        parameter_group = getattr(parameter_decorator, "__group")
-        parameter_names = getattr(parameter_decorator, "__names")
-        for p_name in parameter_names:
-            if wrapped_func.__doc__:
-                PARAMETERS[parameter_group][p_name] = wrapped_func.__doc__.strip().split('\n')[0]
+    return group or None, variable_names, description
 
-        # Delete the members created as we are not using them hereafter
-        delattr(parameter_decorator, "__group")
-        delattr(parameter_decorator, "__names")
 
-        @functools.wraps(wrapped_func)
-        def wrapper(*args, **kwargs):
-            return wrapped_func(*args, **kwargs)
+def parse_parameter_names(raw_names: str) -> list[str] | None:
+    """Parse a single parameter name or a list of parameter aliases."""
 
-        return wrapper
+    if not raw_names:
+        return None
 
-    setattr(parameter_decorator, "__group", group)
-    setattr(parameter_decorator, "__names", names)
+    if raw_names.startswith("[") or raw_names.endswith("]"):
+        if not (raw_names.startswith("[") and raw_names.endswith("]")):
+            raise ValueError(f"Malformed parameter names: {raw_names}")
 
-    return parameter_decorator
+        raw_names = raw_names[1:-1]
+
+        names = [name.strip().upper() for name in raw_names.split(",")]
+
+        if not raw_names.strip() or any(not name for name in names):
+            raise ValueError(f"Invalid parameter names: {raw_names}")
+
+        return names
+
+    return [raw_names.upper()]

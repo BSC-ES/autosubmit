@@ -15,113 +15,90 @@
 # You should have received a copy of the GNU General Public License
 # along with Autosubmit.  If not, see <http://www.gnu.org/licenses/>.
 
-from autosubmit.helpers.parameters import (
-    PARAMETERS,
-    autosubmit_parameter,
-    autosubmit_parameters,
-)
+import pytest
+
+from autosubmit.helpers.parameters import get_parameters, parse_parameter_names
 
 """Tests for the ``helpers.parameters`` module."""
 
 
-def test_autosubmit_decorator():
-    """Test the ``autosubmit_decorator``."""
+def test_get_parameters():
+    """Test that Autosubmit parameters are correctly collected and parsed."""
 
-    PARAMETERS.clear()
+    parameters = get_parameters()
 
-    parameter_name = 'JOBNAME'
-    parameter_group = 'PLATFORM'
+    expected_parameters = {
+        "PLATFORM": {
+            "name": "CURRENT_ARCH",
+            "description": "Platform name.",
+            "count": 13,
+        },
+        "DEFAULT": {
+            "name": "EXPID",
+            "description": "Returns the experiment identifier",
+            "count": 3,
+        },
+        "EDGE": {
+            "name": "CHUNK_END_DATE",
+            "description": "Chunk end date",
+            "count": 24,
+        },
+        "CONFIG": {
+            "name": "AUTOSUBMIT_VERSION",
+            "description": "Current version of Autosubmit.",
+            "count": 4,
+        },
+        "JOB": {
+            "name": "TASKTYPE",
+            "description": "Type of the job, as given on job configuration file.",
+            "count": 49,
+        },
+        "EXPERIMENT": {
+            "name": "CHUNKSIZEUNIT",
+            "description": "Unit of the chunk size. Can be hour, day, month, or year.",
+            "count": 6,
+        },
+        "PROJECT": {
+            "name": "PROJECT_DESTINATION",
+            "description": "Folder to hold the project sources.",
+            "count": 2,
+        },
+    }
 
-    class Job:
-        @property
-        @autosubmit_parameter(name=parameter_name, group=parameter_group)
-        def name(self):
-            """This parameter is the job name."""
-            return 'FOO'
+    assert set(parameters) == set(expected_parameters)
 
-    job = Job()
+    for group, expected in expected_parameters.items():
+        assert len(parameters[group]) == expected["count"]
 
-    assert 'FOO' == job.name
-    assert len(PARAMETERS) > 0
-    # Defaults to the module name if not provided! So the class name
-    # ``Job`` becomes ``JOB``.
-    assert parameter_group in PARAMETERS
-    assert parameter_name in PARAMETERS[parameter_group]
-    assert 'This parameter is the job name.' == PARAMETERS[parameter_group][parameter_name]
+        parameter_name = expected["name"]
+        assert parameter_name in parameters[group]
 
+        assert parameters[group][parameter_name] == expected["description"]
 
-def test_autosubmit_decorator_using_array():
-    """Test the ``autosubmit_decorator``."""
-
-    PARAMETERS.clear()
-
-    parameter_names = ['JOBNAME', 'JOB____NAME']
-    parameter_group = 'PLATFORM'
-
-    class Job:
-        @property
-        @autosubmit_parameter(name=parameter_names, group=parameter_group)
-        def name(self):
-            """This parameter is the job name."""
-            return 'FOO'
-
-    job = Job()
-
-    assert 'FOO' == job.name
-    assert len(PARAMETERS) > 0
-    # Defaults to the module name if not provided! So the class name
-    # ``Job`` becomes ``JOB``.
-    assert parameter_group in PARAMETERS
-    for parameter_name in parameter_names:
-        assert parameter_name in PARAMETERS[parameter_group]
-        assert 'This parameter is the job name.' == PARAMETERS[parameter_group][parameter_name]
-
-
-def test_autosubmit_decorator_no_group():
-    """Test the ``autosubmit_decorator`` when ``group`` is not provided."""
-
-    PARAMETERS.clear()
-
-    parameter_name = 'JOBNAME'
-
-    class Job:
-        @property
-        @autosubmit_parameter(name=parameter_name)
-        def name(self):
-            """This parameter is the job name."""
-            return 'FOO'
-
-    job = Job()
-
-    assert 'FOO' == job.name
-    assert len(PARAMETERS) > 0
-    # Defaults to the module name if not provided! So the class name
-    # ``Job`` becomes ``JOB``.
-    assert Job.__name__.upper() in PARAMETERS
-    assert parameter_name in PARAMETERS[Job.__name__.upper()]
-    assert 'This parameter is the job name.' == PARAMETERS[Job.__name__.upper()][parameter_name]
+@pytest.mark.parametrize(
+    "raw_names",
+    [
+        "[TASKS",
+        "TASKS]",
+        "[]",
+        "[TASKS,]",
+        "[TASKS,,CHUNKSIZE]",
+    ],
+)
+def test_parse_parameter_names_invalid(raw_names):
+    with pytest.raises(ValueError):
+        parse_parameter_names(raw_names)
 
 
-def test_autosubmit_class_decorator():
-    """Test the ``autosubmit_decorator`` when ``group`` is not provided."""
-
-    PARAMETERS.clear()
-
-    @autosubmit_parameters(parameters={
-        'job': {
-            'JOBNAME': 'The value!'
-        }
-    })
-    class Job:
-        @property
-        def name(self):
-            """This parameter is the job name."""
-            return 'FOO'
-
-    job = Job()
-
-    assert 'FOO' == job.name
-    assert len(PARAMETERS) > 0
-    assert 'JOB' in PARAMETERS
-    assert 'JOBNAME' in PARAMETERS['JOB']
-    assert 'The value!' == PARAMETERS['JOB']['JOBNAME']
+@pytest.mark.parametrize(
+    ("raw_names", "expected"),
+    [
+        ("TASKS", ["TASKS"]),
+        ("[TASKS]", ["TASKS"]),
+        ("[TASKS, CHUNKSIZE]", ["TASKS", "CHUNKSIZE"]),
+        ("[TASKS, CHUNKSIZE, NUMTASK]", ["TASKS", "CHUNKSIZE", "NUMTASK"]),
+        ("tasks", ["TASKS"]),
+    ],
+)
+def test_parse_parameter_names(raw_names, expected):
+    assert parse_parameter_names(raw_names) == expected

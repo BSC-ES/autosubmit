@@ -35,7 +35,6 @@ import setproctitle
 from autosubmit.config.basicconfig import BasicConfig
 from autosubmit.config.runtime import LogRecoveryConfig, resolve_log_recovery_queue_size
 from autosubmit.database.managers.job_list import JobsDbManager
-from autosubmit.helpers.parameters import autosubmit_parameter
 from autosubmit.job.job_common import Status
 from autosubmit.log.log import AutosubmitCritical, Log
 from autosubmit.platforms.execution_mode import ExecutionMode
@@ -256,9 +255,7 @@ class Platform(ABC):
         self.log_queue_size = log_queue_size
         self.remote_log_dir: Path = Path("")
         self.has_scheduler: bool = True
-        self.IO_SAFE_WAIT = int(
-            self._get_platform_option("IO_SAFE_WAIT", self.IO_SAFE_WAIT)
-        )
+        self.IO_SAFE_WAIT = int(self._get_platform_option("IO_SAFE_WAIT", self.IO_SAFE_WAIT))
 
     @classmethod
     def update_workers(cls, event_worker: Event) -> None:
@@ -289,9 +286,12 @@ class Platform(ABC):
                 Log.warning(f"The event couldn't be removed, event has an invalid state: \n{str(e)}")
 
     @property
-    @autosubmit_parameter(name='current_arch')
     def name(self) -> str:
-        """Platform name. """
+        """Platform name.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_ARCH
+        """
         return self._name
 
     @name.setter
@@ -299,9 +299,12 @@ class Platform(ABC):
         self._name = value
 
     @property
-    @autosubmit_parameter(name='current_host')
     def host(self) -> str:
-        """Platform url. """
+        """Platform url.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_HOST
+        """
         return self._host
 
     @host.setter
@@ -309,9 +312,12 @@ class Platform(ABC):
         self._host = value
 
     @property
-    @autosubmit_parameter(name='current_user')
     def user(self) -> str:
-        """Platform user. """
+        """Platform user.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_USER
+        """
         return self._user
 
     @user.setter
@@ -319,9 +325,12 @@ class Platform(ABC):
         self._user = value
 
     @property
-    @autosubmit_parameter(name='current_proj')
     def project(self) -> str:
-        """Platform project. """
+        """Platform project.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_PROJ
+        """
         return self._project
 
     @project.setter
@@ -329,9 +338,12 @@ class Platform(ABC):
         self._project = value
 
     @property
-    @autosubmit_parameter(name='current_budg')
-    def budget(self) -> str:
-        """Platform budget. """
+    def budget(self):
+        """Platform budget.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_BUDG
+        """
         return self._budget
 
     @budget.setter
@@ -339,9 +351,12 @@ class Platform(ABC):
         self._budget = value
 
     @property
-    @autosubmit_parameter(name='current_reservation')
     def reservation(self) -> str:
-        """You can configure your reservation id for the given platform. """
+        """You can configure your reservation id for the given platform.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_RESERVATION
+        """
         return self._reservation
 
     @reservation.setter
@@ -349,9 +364,12 @@ class Platform(ABC):
         self._reservation = value
 
     @property
-    @autosubmit_parameter(name='current_exclusivity')
     def exclusivity(self) -> str:
-        """True if you want to request exclusivity nodes. """
+        """True if you want to request exclusivity nodes.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_EXCLUSIVITY
+        """
         return self._exclusivity
 
     @exclusivity.setter
@@ -359,9 +377,12 @@ class Platform(ABC):
         self._exclusivity = value
 
     @property
-    @autosubmit_parameter(name='current_hyperthreading')
     def hyperthreading(self) -> str | bool | None:
-        """Hyperthreading setting ("true"/"false") for this platform. """
+        """Hyperthreading setting ("true"/"false") for this platform.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_HYPERTHREADING
+        """
         return self._hyperthreading
 
     @hyperthreading.setter
@@ -369,9 +390,12 @@ class Platform(ABC):
         self._hyperthreading = value
 
     @property
-    @autosubmit_parameter(name='current_scratch_dir')
     def scratch(self) -> str:
-        """Platform's scratch folder path. """
+        """Platform's scratch folder path.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_SCRATCH_DIR
+        """
         return self._scratch
 
     @scratch.setter
@@ -379,9 +403,12 @@ class Platform(ABC):
         self._scratch = value
 
     @property
-    @autosubmit_parameter(name='current_proj_dir')
     def project_dir(self) -> str:
-        """Platform's project folder path. """
+        """Platform's project folder path.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_PROJ_DIR
+        """
         return self._project_dir
 
     @project_dir.setter
@@ -389,9 +416,12 @@ class Platform(ABC):
         self._project_dir = value
 
     @property
-    @autosubmit_parameter(name='current_rootdir')
     def root_dir(self) -> Path:
-        """Platform's experiment folder path. """
+        """Platform's experiment folder path.
+
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_ROOTDIR
+        """
         return self._root_dir
 
     @root_dir.setter
@@ -417,7 +447,10 @@ class Platform(ABC):
     def prepare_submission(self, as_conf: 'AutosubmitConfig', job_list: 'JobList',
                            packages_to_submit: list['JobPackageBase'], inspect: bool = False,
                            only_wrappers: bool = False) \
-            -> tuple[dict[str, dict[str, 'JobPackageBase']], dict[str, dict[str, 'JobPackageBase']]]:
+        -> tuple[
+                dict[str, dict[str, 'JobPackageBase']],
+                dict[str, dict[str, 'JobPackageBase']]
+        ]:
         """Prepare job packages for submission on the current platform.
 
         Log the number of ready jobs, optionally initialize the platform submit
@@ -489,10 +522,11 @@ class Platform(ABC):
         self._serial_platform = value
 
     @property
-    @autosubmit_parameter(name='current_partition')
     def partition(self) -> str:
         """Partition to use for jobs.
 
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_PARTITION
         :return: queue's name
         """
         if self._partition is None:
@@ -622,8 +656,12 @@ class Platform(ABC):
         raise NotImplementedError  # pragma: no cover
 
     def get_file(self,
-        filename: str, must_exist: bool=True, relative_path: str='', ignore_log: bool=False, wrapper_failed: bool=False
-    ) -> bool:
+                 filename: str,
+                 must_exist: bool = True,
+                 relative_path: str = '',
+                 ignore_log: bool = False,
+                 wrapper_failed: bool = False
+        ) -> bool:
         """Copies a file from the current platform to experiment's tmp folder
 
         :param wrapper_failed:
@@ -736,17 +774,21 @@ class Platform(ABC):
         return False
 
     @property
-    @autosubmit_parameter(name="current_logdir")
     def files_path(self) -> Path:
         """The platform's LOG directory.
 
-        :autosubmit-group: JOB
+        :autosubmit-group: PLATFORM
+        :autosubmit-name: CURRENT_LOGDIR
+        :return: platform's LOG directory
         """
         if self.TYPE is PlatformType.LOCAL:
-            path = self.root_dir / self.config.get("LOCAL_TMP_DIR", "") / f"LOG_{self.expid}"
+            path = (
+                self.root_dir
+                / self.config.get("LOCAL_TMP_DIR", "")
+                / f"LOG_{self.expid}"
+            )
         else:
             path = self.remote_log_dir
-
         return path
 
     def check_all_jobs(self, job_list: list['Job'], as_conf: 'AutosubmitConfig', retries: int = 5):

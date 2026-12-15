@@ -19,7 +19,6 @@ import collections
 import copy
 import json
 import locale
-import numbers
 import os
 import pwd
 import re
@@ -30,6 +29,7 @@ from collections import defaultdict
 from collections.abc import Iterable
 from contextlib import suppress
 from datetime import datetime, timedelta
+from numbers import Number
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -164,9 +164,7 @@ class AutosubmitConfig:
         """
         if wrapper is None:
             wrapper = {}
-        return wrapper.get(
-            "EXPORT", self.experiment_data.get("WRAPPERS", {}).get("EXPORT", "")
-        )
+        return wrapper.get("EXPORT", self.experiment_data.get("WRAPPERS", {}).get("EXPORT", ""))
 
     def get_project_submodules_depth(self) -> list[int]:
         """Returns the max depth of the submodule at the moment of cloning.
@@ -218,8 +216,8 @@ class AutosubmitConfig:
         return str(dir_templates)
 
     def get_section(
-        self, section: list[str], d_value: str | Any = "", must_exists=False
-    ) -> str | dict | numbers.Number:
+        self, section: list[str], d_value: str | Any = "", must_exists: bool = False
+    ) -> str | dict:
         """Gets any section.
 
         If it does not exist in the dictionary it returns ``d_value``, or and error if it must exist.
@@ -248,7 +246,7 @@ class AutosubmitConfig:
         if must_exists and (
             current_level is None
             or (
-                not isinstance(current_level, numbers.Number)
+                not isinstance(current_level, Number)
                 and len(current_level) == 0
             )
         ):
@@ -257,12 +255,12 @@ class AutosubmitConfig:
                 7014,
             )
         if current_level is None or (
-            not isinstance(current_level, numbers.Number) and len(current_level) == 0
+            not isinstance(current_level, Number) and len(current_level) == 0
         ):
             return d_value
         return current_level
 
-    def get_wchunkinc(self, section: str) -> str:
+    def get_wchunkinc(self, section: str) -> str | dict:
         """Gets the chunk increase to wallclock.
 
         :param section: job type
@@ -270,7 +268,7 @@ class AutosubmitConfig:
         """
         return self.jobs_data.get(section, {}).get("WCHUNKINC", "")
 
-    def get_current_user(self, section: str) -> str:
+    def get_current_user(self, section: str) -> str | dict:
         """Returns the user to be changed from platform config file.
         This function is used by the autosubmit API.
 
@@ -278,7 +276,7 @@ class AutosubmitConfig:
         """
         return self.get_section([section, "USER"], "")
 
-    def get_current_host(self, section: str) -> str:
+    def get_current_host(self, section: str) -> str | dict:
         """Returns the user to be changed from platform config file.
         This function might be used for autosubmit API after complete migration of `AutosubmitConfigParser`.
 
@@ -286,7 +284,7 @@ class AutosubmitConfig:
         """
         return self.get_section([section, "HOST"], "")
 
-    def get_current_project(self, section: str) -> str:
+    def get_current_project(self, section: str) -> str | dict:
         """Returns the project to be changed from platform config file.
         This function is used by the autosubmit API.
 
@@ -433,7 +431,7 @@ class AutosubmitConfig:
         return data
 
     @staticmethod
-    def _normalize_storage(data: dict[str, Any]) -> None:
+    def _normalize_storage(data: dict) -> None:
         """Normalize the storage section to a consistent lowercase type.
 
         :param data: Experiment configuration dictionary to normalize in place.
@@ -716,7 +714,7 @@ class AutosubmitConfig:
 
     def convert_list_to_string(self, data):
         """Convert a list to a string"""
-        if type(data) is dict:
+        if isinstance(data, dict):
             for key, val in data.items():
                 if isinstance(val, list):
                     data[key] = ",".join(val)
@@ -725,7 +723,7 @@ class AutosubmitConfig:
         return data
 
     def load_config_file(
-        self, current_folder_data: dict, yaml_file: Path, load_misc=False
+        self, current_folder_data: dict, yaml_file: Path, load_misc: bool = False
     ) -> dict:
         """Load and parse YAML configuration files.
 
@@ -757,9 +755,10 @@ class AutosubmitConfig:
         return self.unify_conf(current_folder_data, new_file.data)
 
     # noinspection PyMethodMayBeStatic
-    def get_yaml_filenames_to_load(self, yaml_folder, ignore_minimal=False):
+    def get_yaml_filenames_to_load(
+        self, yaml_folder: str, ignore_minimal: bool = False
+    ) -> list:
         """Get all yaml files in a folder and return a list with the filenames
-
         :param yaml_folder: folder to search for yaml files
         :param ignore_minimal: ignore minimal files
         :return: list of filenames
@@ -786,18 +785,21 @@ class AutosubmitConfig:
                 filenames_to_load.append(str(yaml_file))
         return filenames_to_load
 
-    def load_config_folder(self, current_data, yaml_folder, ignore_minimal=False):
-        """Load a config folder and return pre and post config
-
+    def load_config_folder(
+        self, current_data: dict, yaml_folder: str, ignore_minimal: bool = False
+    ) -> tuple | dict:
+        """Load a config folder and return pre- and post-config
         :param current_data: current data to be updated
         :param yaml_folder: folder to load config
         :param ignore_minimal: ignore minimal config files
-        :return: pre and post config
+        :return: pre- and post-config
         """
         filenames_to_load = self.get_yaml_filenames_to_load(yaml_folder, ignore_minimal)
         return self.load_custom_config(current_data, filenames_to_load)
 
-    def parse_custom_conf_directive(self, custom_conf_directive: str | dict | None):
+    def parse_custom_conf_directive(
+        self, custom_conf_directive: str | dict | None
+    ) -> dict:
         filenames_to_load: dict = {
             "PRE": [],
             "POST": [],
@@ -854,7 +856,7 @@ class AutosubmitConfig:
         current_data = self.parse_data_loops(current_data)
         return current_data
 
-    def parse_data_loops(self, experiment_data):
+    def parse_data_loops(self, experiment_data: dict) -> dict:
         """This function, looks for the FOR keyword, to generates N amount of subsections of the same section.
         Looks for the "NAME" keyword, inside this FOR keyword to determine the name of the new sections
         Experiment_data is the dictionary that contains all the sections, a subsection could be located at the root but also in a nested section
@@ -912,9 +914,8 @@ class AutosubmitConfig:
         return experiment_data
 
     # noinspection PyMethodMayBeStatic
-    def check_dict_keys_type(self, parameters):
+    def check_dict_keys_type(self, parameters: dict) -> str:
         """Check the type of keys in the parameters dictionary.
-
         :param parameters: Dictionary containing the parameters of the experiment.
         :return: Type of keys in the parameters dictionary, either "long" or "short".
         """
@@ -937,7 +938,7 @@ class AutosubmitConfig:
                     break
         return dict_keys_type
 
-    def clean_dynamic_variables(self, pattern) -> None:
+    def clean_dynamic_variables(self, pattern: str) -> None:
         """Resets the local variable of dynamic (or special) variables.
 
         The ``pattern`` is used to search for dynamic or special variables (they vary
@@ -983,10 +984,10 @@ class AutosubmitConfig:
         This function replaces placeholders in the experiment data with their corresponding values.
         It supports both long (%DEFAULT.EXPID%) and short (DEFAULT[EXPID]) key formats.
 
-        :param dict parameters: Dictionary containing the parameters to be substituted. If None, it will use self.experiment_data.
-        :param int max_deep: Maximum depth for recursive substitution. Default is 2+len(self.dynamic_variables).
-        :param str dict_keys_type: Type of keys in the parameters dictionary, either "long" or "short".
-        :param bool in_the_end: Flag to indicate if special dynamic variables should be used. Default is False.
+        :param parameters: Dictionary containing the parameters to be substituted. If None, it will use self.experiment_data.
+        :param max_deep: Maximum depth for recursive substitution. Default is 2+len(self.dynamic_variables).
+        :param dict_keys_type: Type of keys in the parameters dictionary, either "long" or "short".
+        :param in_the_end: Flag to indicate if special dynamic variables should be used. Default is False.
 
         :returns: Current loaded experiment data  with substituted dynamic variables.
         """
@@ -1066,6 +1067,7 @@ class AutosubmitConfig:
                     dynamic_variables_,
                     in_the_end=in_the_end,
                 )
+
         return dynamic_variables_, parameters
 
     def _get_keys(
@@ -1074,7 +1076,7 @@ class AutosubmitConfig:
         parameters: dict[str, Any],
         start_long: int,
         dict_keys_type: str,
-    ) -> list[Any]:
+    ) -> list:
         """Retrieve keys for dynamic variable substitution.
 
         :param dynamic_var: The dynamic variable tuple containing the placeholder and its value.
@@ -1116,7 +1118,6 @@ class AutosubmitConfig:
         :return: A tuple containing the updated processed dynamic variables and parameters.
         """
         for i, key in enumerate(filter(None, keys)):
-            key = str(key)
             matches = list(re.finditer(pattern, key, flags=re.IGNORECASE))[::-1]
             if in_the_end and "^" in key:
                 pattern_special_variables = r"%\^[a-zA-Z0-9_.-]*(\^\^|,,)?%"
@@ -1227,7 +1228,9 @@ class AutosubmitConfig:
             )
         return parameters
 
-    def deep_read_loops(self, data, for_keys=None, long_key=""):
+    def deep_read_loops(
+        self, data: dict, for_keys: dict | None = None, long_key: str = ""
+    ) -> dict:
         """Update a nested dictionary or similar mapping.
         Modify ``source`` in place.
         """
@@ -1281,7 +1284,7 @@ class AutosubmitConfig:
                 )
         return data
 
-    def check_mandatory_parameters(self, no_log=False) -> None:
+    def check_mandatory_parameters(self, no_log: bool = False) -> None:
         """Set of functions executed in order to validate each of the files or sections of an experiment
         'conf', 'platforms', 'jobs', 'autosubmit' validating and ensuring its validity"""
         self.check_expdef_conf(no_log)
@@ -1897,6 +1900,7 @@ class AutosubmitConfig:
     def load_custom_config(self, current_data, filenames_to_load):
         """Loads custom config files
 
+        :autosubmit-group: DEFAULT
         :param current_data: dict with current data
         :param filenames_to_load: list of filenames to load
         :return: current_data_pre,current_data_post with unified data
@@ -2148,9 +2152,7 @@ class AutosubmitConfig:
                 del self.experiment_data["AS_TEMP"]
             # IF expid and hpcarch are not defined, use the ones from the minimal.yml file
             self.deep_add_missing_starter_conf(self.experiment_data, starter_conf)
-            self.experiment_data["ROOTDIR"] = str(
-                Path(BasicConfig.LOCAL_ROOT_DIR) / self.expid
-            )
+            self.experiment_data["ROOTDIR"] = str(Path(BasicConfig.LOCAL_ROOT_DIR) / self.expid)
             self.experiment_data["PROJDIR"] = self.get_project_dir()
             self.experiment_data.update(BasicConfig().props())
             self.experiment_data = self.normalize_variables(
@@ -2476,13 +2478,14 @@ class AutosubmitConfig:
         ``"none"`` means a dummy project, where every job is replaced
         by a call to ``sleep`` (for testing platforms).
 
+        :autosubmit-group: PROJECT
         :return: project type
         """
         return self.get_section(
             ["project", "project_type"], "none", must_exists=False
         ).lower()
 
-    def get_rerun_jobs(self) -> str:
+    def get_rerun_jobs(self) -> str | dict:
         """Returns rerun jobs
 
         :return: jobs_list
@@ -2492,58 +2495,57 @@ class AutosubmitConfig:
         except KeyError:
             return ""
 
-    def get_file_project_conf(self) -> str:
+    def get_file_project_conf(self) -> str | dict:
         """Returns path to project config file from experiment config file
 
         :return: path to project config file
         """
         return self.get_section(["PROJECT_FILES", "FILE_PROJECT_CONF"])
 
-    def get_file_jobs_conf(self) -> str:
+    def get_file_jobs_conf(self) -> str | dict:
         """Returns path to project config file from experiment config file
 
         :return: path to project config file
         """
         return self.get_section(["PROJECT_FILES", "FILE_JOBS_CONF"], "")
 
-    def get_git_project_origin(self) -> str:
+    def get_git_project_origin(self) -> str | dict:
         """Returns git origin from experiment config file
 
         :return: git origin
         """
         return self.get_section(["GIT", "PROJECT_ORIGIN"], "")
 
-    def get_git_project_branch(self) -> str:
+    def get_git_project_branch(self) -> str | dict:
         """Returns git branch  from experiment's config file
 
         :return: git branch
         """
         return self.get_section(["GIT", "PROJECT_BRANCH"], "")
 
-    def get_git_project_commit(self) -> str:
+    def get_git_project_commit(self) -> str | dict:
         """Returns git commit from experiment's config file
 
         :return: git commit
         """
         return self.get_section(["GIT", "PROJECT_COMMIT"], "")
 
-    def get_git_remote_project_root(self) -> str:
+    def get_git_remote_project_root(self) -> str | dict:
         """Returns remote machine ROOT PATH
 
         :return: git commit
         """
         return self.get_section(["GIT", "REMOTE_CLONE_ROOT"], "")
 
-    def get_submodules_list(self) -> list[str] | bool:
+    def get_submodules_list(self) -> str | bool | dict | list[str]:
         """
         Returns submodules list from experiment's config file.
         Default is --recursive.
         Can be disabled by setting the configuration key to ``False``.
+
         :return: submodules to load
         """
-        project_submodules: str | bool = self.get_section(
-            ["GIT", "PROJECT_SUBMODULES"], ""
-        )
+        project_submodules: str | dict = self.get_section(["GIT", "PROJECT_SUBMODULES"], "")
         if project_submodules is False:
             return project_submodules
         if not isinstance(project_submodules, str):
@@ -2561,6 +2563,7 @@ class AutosubmitConfig:
     def get_project_destination(self) -> str:
         """Returns git commit from experiment's config file
 
+        :autosubmit-group: PROJECT
         :return: git commit
         """
         try:
@@ -2609,14 +2612,14 @@ class AutosubmitConfig:
             Log.debug(traceback.format_exc())
         return "project_files"
 
-    def get_svn_project_url(self) -> str:
+    def get_svn_project_url(self) -> str | dict:
         """Gets subversion project url
 
         :return: subversion project url
         """
         return self.get_section(["SVN", "PROJECT_URL"])
 
-    def get_svn_project_revision(self) -> str:
+    def get_svn_project_revision(self) -> str | dict:
         """Get revision for subversion project
 
         :return: revision for subversion project
@@ -2682,6 +2685,7 @@ class AutosubmitConfig:
     def get_num_chunks(self) -> int:
         """Returns number of chunks to run for each member
 
+        :autosubmit-group: EXPERIMENT
         :return: number of chunks
         """
         return int(self.get_section(["EXPERIMENT", "NUMCHUNKS"]))
@@ -2697,16 +2701,18 @@ class AutosubmitConfig:
             return default
         return int(chunk_ini)
 
-    def get_chunk_size_unit(self) -> str:
+    def get_chunk_size_unit(self) -> str | dict:
         """Unit for the chunk length
 
+        :autosubmit-group: EXPERIMENT
         :return: Unit for the chunk length  Options: {hour, day, month, year}
         """
         return self.get_section(["EXPERIMENT", "CHUNKSIZEUNIT"])
 
-    def get_chunk_size(self, default=1) -> int:
+    def get_chunk_size(self, default: int = 1) -> int:
         """Chunk Size as defined in the expdef file.
 
+        :autosubmit-group: EXPERIMENT
         :return: Chunksize, 1 as default.
         """
         chunk_size = self.get_section(["experiment", "CHUNKSIZE"], default)
@@ -2717,6 +2723,7 @@ class AutosubmitConfig:
     def get_member_list(self, run_only=False) -> list:
         """Returns members list from experiment's config file
 
+        :autosubmit-group: EXPERIMENT
         :return: experiment's members
         """
         member_list: list = []
@@ -2753,7 +2760,7 @@ class AutosubmitConfig:
             member_list.append(string_member)
         return member_list
 
-    def get_rerun(self) -> bool:
+    def get_rerun(self) -> str:
         """Returns startdates list from experiment's config file
 
         :return: rerun value
@@ -2762,8 +2769,10 @@ class AutosubmitConfig:
         return str(self.get_section(["RERUN", "RERUN"])).lower()
 
     def get_platform(self) -> str:
-        """Returns main platforms from experiment's config file
+        """
+        Returns main platforms from experiment's config file
 
+        :autosubmit-group: DEFAULT
         :return: main platforms
         """
         try:
@@ -2777,7 +2786,7 @@ class AutosubmitConfig:
                 f"Error while reading HPCARCH from the configuration file: {exc}", 7014
             )
 
-    def set_last_as_command(self, command):
+    def set_last_as_command(self, command) -> None:
         """Set the last autosubmit command used in the experiment's config file
 
         :param command: current autosubmit command
@@ -2830,6 +2839,7 @@ class AutosubmitConfig:
     def get_version(self) -> str:
         """Returns version number of the current experiment from autosubmit's config file
 
+        :autosubmit-group: CONFIG
         :return: version
         """
         return str(self.get_section(["CONFIG", "AUTOSUBMIT_VERSION"], ""))
@@ -2837,6 +2847,7 @@ class AutosubmitConfig:
     def get_total_jobs(self) -> int | None:
         """Returns max number of running jobs from autosubmit's config file.
 
+        :autosubmit-group: CONFIG
         :return: max number of running jobs, or None if not set
         """
         return self.get_section(["CONFIG", "TOTALJOBS"], None)
@@ -2848,36 +2859,37 @@ class AutosubmitConfig:
         """
         return self.get_section(["CONFIG", "OUTPUT"], "pdf")
 
-    def get_max_wallclock(self) -> str:
+    def get_max_wallclock(self) -> str | dict:
         """Returns max wallclock"""
         return self.get_section(["CONFIG", "MAX_WALLCLOCK"], "")
 
-    def get_max_processors(self) -> str:
+    def get_max_processors(self) -> int | str | dict:
         """Returns max processors from autosubmit's config file"""
         return self.get_section(["CONFIG", "MAX_PROCESSORS"], -1)
 
-    def get_max_waiting_jobs(self) -> int | None:
+    def get_max_waiting_jobs(self) -> str | dict | None:
         """Returns max number of waiting jobs from autosubmit's config file.
 
+        :autosubmit-group: CONFIG
         :return: max number of waiting jobs, or None if not set
         """
         return self.get_section(["CONFIG", "MAXWAITINGJOBS"], None)
 
-    def get_default_job_type(self) -> str:
+    def get_default_job_type(self) -> str | dict | Number:
         """Returns the default job type from experiment's config file.
 
         :return: default type such as bash, python, r...
         """
         return self.get_section(["PROJECT_FILES", "JOB_SCRIPTS_TYPE"], "bash")
 
-    def get_safetysleeptime(self) -> int:
+    def get_safetysleeptime(self) -> int | str | dict:
         """Returns safety sleep time from autosubmit's config file.
 
         :return: safety sleep time
         """
         return int(self.get_section(["CONFIG", "SAFETYSLEEPTIME"], 10))
 
-    def set_safetysleeptime(self, sleep_time: int) -> int:
+    def set_safetysleeptime(self, sleep_time: int) -> None:
         """Sets the safety sleep time in the config file.
 
         :param sleep_time: value to set
@@ -2889,14 +2901,14 @@ class AutosubmitConfig:
         )
         open(self._conf_parser_file, "w").write(content)
 
-    def get_retrials(self) -> int:
+    def get_retrials(self) -> int | str | dict:
         """Returns max number of retrials for job from autosubmit's config file.
 
         :return: safety sleep time
         """
         return self.get_section(["CONFIG", "RETRIALS"], 0)
 
-    def get_delay_retry_time(self) -> str | int:
+    def get_delay_retry_time(self) -> str | dict:
         """Returns delay time from autosubmit's config file.
 
         :return: safety sleep time
@@ -2931,9 +2943,7 @@ class AutosubmitConfig:
         """
         if wrapper is None:
             wrapper = {}
-        return wrapper.get(
-            "POLICY", self.experiment_data.get("WRAPPERS", {}).get("POLICY", "flexible")
-        )
+        return wrapper.get("POLICY", self.experiment_data.get("WRAPPERS", {}).get("POLICY", "flexible"))
 
     def get_wrappers(self) -> dict:
         """Returns the jobs that should be wrapped, configured in the autosubmit's config.
@@ -2950,10 +2960,7 @@ class AutosubmitConfig:
         if wrapper is None:
             return ""
 
-        return wrapper.get(
-            "JOBS_IN_WRAPPER",
-            self.experiment_data.get("WRAPPERS", {}).get("JOBS_IN_WRAPPER", []),
-        )
+        return wrapper.get("JOBS_IN_WRAPPER", self.experiment_data.get("WRAPPERS", {}).get("JOBS_IN_WRAPPER", []))
 
     # noinspection PyMethodMayBeStatic
     def get_extensible_wallclock(self, wrapper: dict | None = None) -> int:
@@ -2973,9 +2980,7 @@ class AutosubmitConfig:
         """
         if wrapper is None:
             wrapper = {}
-        return wrapper.get(
-            "QUEUE", self.experiment_data.get("WRAPPERS", {}).get("QUEUE", "")
-        )
+        return wrapper.get("QUEUE", self.experiment_data.get("WRAPPERS", {}).get("QUEUE", ""))
 
     def get_wrapper_partition(self, wrapper=None) -> str:
         """Returns the wrapper queue if not defined, will be the one of the first job wrapped.
@@ -2984,9 +2989,7 @@ class AutosubmitConfig:
         """
         if wrapper is None:
             wrapper = {}
-        return wrapper.get(
-            "PARTITION", self.experiment_data.get("WRAPPERS", {}).get("PARTITION", "")
-        )
+        return wrapper.get("PARTITION", self.experiment_data.get("WRAPPERS", {}).get("PARTITION", ""))
 
     def get_wrapper_method(self, wrapper=None) -> str:
         """Returns the method of make the wrapper.
@@ -2995,9 +2998,7 @@ class AutosubmitConfig:
         """
         if wrapper is None:
             wrapper = {}
-        return wrapper.get(
-            "METHOD", self.experiment_data.get("WRAPPERS", {}).get("METHOD", "ASThread")
-        )
+        return wrapper.get("METHOD", self.experiment_data.get("WRAPPERS", {}).get("METHOD", "ASThread"))
 
     def get_wrapper_check_time(self) -> int:
         """Returns time to check the status of jobs in the wrapper.
@@ -3013,10 +3014,7 @@ class AutosubmitConfig:
         """
         if wrapper is None:
             wrapper = {}
-        return wrapper.get(
-            "MACHINEFILES",
-            self.experiment_data.get("WRAPPERS", {}).get("MACHINEFILES", ""),
-        )
+        return wrapper.get("MACHINEFILES", self.experiment_data.get("WRAPPERS", {}).get("MACHINEFILES", ""))
 
     def get_copy_remote_logs(self) -> str:
         """Returns if the user has enabled the logs local copy from autosubmit's config file
@@ -3032,7 +3030,7 @@ class AutosubmitConfig:
         """
         return self.get_section(["MAIL", "TO"], "")
 
-    def get_communications_library(self) -> str:
+    def get_communications_library(self) -> str | dict:
         """Returns the communications library from autosubmit's config file. Paramiko by default.
 
         :return: communications library
@@ -3106,7 +3104,7 @@ class AutosubmitConfig:
                     os.chmod(f_name, 0o750)
 
     @staticmethod
-    def get_parser(parser_factory, file_path: Path) -> YAMLParser:
+    def get_parser(parser_factory: YAMLParserFactory, file_path: Path) -> YAMLParser:
         """Gets parser for the given file.
 
         :param parser_factory:
