@@ -2958,11 +2958,70 @@ def test_check_inner_job_wallclock(mocker, vertical_wrapper, is_over, expected):
     inner.retrials = 2
     wrapper = _make_wrapper_job(mocker, inner_jobs=[inner])
     wrapper.wrapper_type = "vertical" if vertical_wrapper else "horizontal"
-    mocker.patch.object(wrapper, "is_over_wallclock", return_value=is_over)
+    is_over_mock = mocker.patch.object(Job, "is_over_wallclock", return_value=is_over)
     result = wrapper._check_inner_job_wallclock(inner, vertical_wrapper=vertical_wrapper)
     assert result == expected
     expected_wallclock = 100 * (2 + 1) if vertical_wrapper else 100
-    wrapper.is_over_wallclock.assert_called_once_with(expected_wallclock)
+    is_over_mock.assert_called_once_with(expected_wallclock)
+
+
+@pytest.mark.parametrize(
+    "wrapper_start,job2_start,now,job2_retrials,expected_cancel",
+    [
+        pytest.param("20261215000000", "20261215040000", datetime(2026, 12, 15, 5, 13, 0),
+                     0, False, id="before_inner_job_wallclock"),
+        pytest.param("20261214230000", "20261215030000", datetime(2026, 12, 15, 8, 13, 0),
+                     0, True, id="after_inner_job_wallclock"),
+        pytest.param("20261215000000", "20261215040000", datetime(2026, 12, 15, 9, 13, 0),
+                     2, False, id="within_vertical_retries_allowance"),
+    ],
+)
+def test_vertical_wrapper_wallclock_uses_inner_job_start(
+        mocker, wrapper_start, job2_start, now, job2_retrials, expected_cancel):
+    """A vertical wrapper wallclock follows the running inner job start time."""
+    platform = mocker.MagicMock()
+    platform.IO_SAFE_WAIT = 5
+    platform.max_wallclock = "48:00"
+    platform.serial_platform = platform
+
+    job1 = Job("job1", 2, Status.COMPLETED, 0)
+    job1.platform = platform
+    job1.wrapper_type = "vertical"
+    job1.wallclock = "04:00"
+    job1.new_status = Status.COMPLETED
+    job2 = Job("job2", 3, Status.RUNNING, 0)
+    job2.platform = platform
+    job2.wrapper_type = "vertical"
+    job2.wallclock = "04:00"
+    job2.retrials = job2_retrials
+    job2.new_status = Status.RUNNING
+
+    wrapper = WrapperJob(
+        name="wrapper_vertical",
+        job_id=1,
+        status=Status.RUNNING,
+        priority=0,
+        job_list=[job1, job2],
+        total_wallclock="08:00",
+        platform=platform,
+        as_config=mocker.MagicMock(),
+        wr_type="vertical",
+    )
+    wrapper.new_status = Status.RUNNING
+    wrapper.start_time_timestamp = wrapper_start
+    job2.start_time_timestamp = job2_start
+    mocker.patch("autosubmit.job.job.datetime.datetime", **{
+        "now.return_value": now,
+        "strptime": datetime.strptime,
+    })
+
+    assert wrapper._check_wrapper_wallclock_and_handle() is expected_cancel
+    if expected_cancel:
+        platform.cancel_jobs.assert_called_once_with([wrapper.id])
+        assert wrapper.new_status == Status.FAILED
+        assert job2.new_status == Status.FAILED
+    else:
+        platform.cancel_jobs.assert_not_called()
 
 
 @pytest.mark.parametrize("inner_over,wrapper_over,inner_new_status,expected_inner_status", [
