@@ -6,7 +6,7 @@ from networkx import DiGraph  # type: ignore
 from autosubmit.config.configcommon import AutosubmitConfig
 from autosubmit.config.yamlparser import YAMLParserFactory
 from autosubmit.job.job import Job
-from autosubmit.job.job_common import Status, is_edge_satisfied
+from autosubmit.job.job_common import Status, is_edge_satisfied, is_retriable_failure
 from autosubmit.job.job_dict import DicJobs
 from autosubmit.job.job_list import JobList
 from autosubmit.job.job_utils import Dependency
@@ -1054,6 +1054,46 @@ def test_is_edge_satisfied(
     assert is_edge_satisfied(
         parent_status, accepted_statuses, from_step, parent_checkpoint_step
     ) is expected
+
+
+def test_is_edge_satisfied_retry_finality() -> None:
+    """A FAILED parent only satisfies an edge once its retries are exhausted."""
+    assert is_edge_satisfied("FAILED", "FAILED") is True
+    assert is_edge_satisfied("FAILED", "FAILED", parent_can_retry=True) is False
+    assert is_edge_satisfied("FAILED", "FINISHED", parent_can_retry=True) is False
+
+
+def test_is_edge_satisfied_validates_condition_for_retriable_failure() -> None:
+    """Retry finality does not skip start condition validation."""
+    with pytest.raises(AutosubmitCritical, match="Invalid STATUS"):
+        is_edge_satisfied("FAILED", "BOGUS", parent_can_retry=True)
+
+
+@pytest.mark.parametrize(
+    "status,fail_count,retrials,expected",
+    [
+        ("FAILED", 0, 2, True),
+        (Status.FAILED, 1, 1, False),
+        ("FAILED", None, 3, True),
+        ("FAILED", 0, None, False),
+        ("COMPLETED", 0, 2, False),
+    ],
+    ids=[
+        "retriable",
+        "exhausted",
+        "missing_fail_count",
+        "missing_retrials",
+        "non_failed",
+    ],
+)
+def test_is_retriable_failure(
+    status: int | str,
+    fail_count: int | None,
+    retrials: int | None,
+    expected: bool,
+) -> None:
+    """is_retriable_failure requires FAILED and fail_count below retrials."""
+    assert is_retriable_failure(status, fail_count, retrials) is expected
 
 
 @pytest.mark.parametrize(

@@ -364,6 +364,12 @@ If ``STATUS`` is omitted, the dependency waits for a successful ending. This is 
 ``SKIPPED`` are distinct statuses: ``STATUS: COMPLETED`` accepts only ``COMPLETED``, and
 ``STATUS: FAILED,COMPLETED`` accepts ``FAILED`` or ``COMPLETED`` but not ``SKIPPED``.
 
+.. note::
+   A parent in ``FAILED`` is not treated as a failed dependency while it still has retries left.
+   It only satisfies a condition that accepts ``FAILED`` (``FAILED``, ``FINISHED`` or
+   ``FAILED,COMPLETED``) once its retries are exhausted (``fail_count >= RETRIALS``). While
+   retries remain, the dependency stays blocked.
+
 Common examples:
 
 .. list-table::
@@ -427,6 +433,15 @@ amount of steps processed.
 
 With ``STATUS: 'RUNNING'`` the child runs while the parent is still running and has reached ``FROM_STEP``. With
 ``STATUS: 'FAILED'`` the child runs when the parent failed after reaching ``FROM_STEP``.
+
+Retry finality also applies to ``FROM_STEP``. A parent in ``FAILED`` that still has retries remaining does not
+satisfy the edge even if it reached ``FROM_STEP``. Once its retries are exhausted, the ``FROM_STEP`` threshold
+still applies and the parent must have reached it in its final attempt for the child to run.
+
+To start the child as soon as the parent reaches ``FROM_STEP`` regardless of how the parent ends, include ``RUNNING``
+in ``STATUS``, for example ``STATUS: 'RUNNING'`` or ``STATUS: 'RUNNING,FAILED'``. The edge is satisfied while the
+parent is ``RUNNING`` with a checkpoint at or past ``FROM_STEP``, so the child starts while the parent is still
+running. A later failure or retry of the parent does not undo that start.
 
 ``FROM_STEP`` only filters the ``RUNNING`` and ``FAILED`` branches. ``COMPLETED`` and ``SKIPPED`` ignore it, because a
 parent that finished already ran all its steps. If a parent fails before reaching ``FROM_STEP``, the child stays in
@@ -1551,10 +1566,11 @@ Example 3: Multiple start conditions
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 A dependency can accept several statuses. The ``FINISHED`` alias is useful when the child should run
-once the parent has finished, regardless of the outcome (``COMPLETED``, ``SKIPPED`` or ``FAILED``).
+once the parent has finished, regardless of the outcome (``COMPLETED``, ``SKIPPED`` or ``FAILED``
+after its retries are exhausted).
 
 In the workflow below ``CALC_STATS`` runs once ``IT`` completes and ``GET_FILES`` reaches any final
-state (``COMPLETED``, ``SKIPPED`` or ``FAILED``):
+state (``COMPLETED``, ``SKIPPED`` or ``FAILED`` after its retries are exhausted):
 
 .. tab-set-code::
 
