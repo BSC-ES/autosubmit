@@ -8,6 +8,7 @@
 - Fixed the log recovery process being reported as alive after it exited early, because the child was reaped outside `multiprocessing`. The process is now reaped through the process API, so the automatic restart works and the child does not stay as a zombie #3342
 - Fixed `DISABLE_RECOVERY_THREADS` being ignored during log recovery because the option was looked up by job name instead of platform name #3342
 - Fixed `recover_stale_job_data` blocking for ~15 seconds per stale job when the remote STAT file was missing. The existence check no longer retries three times with a five-second sleep, so `run`, `recovery`, `create`, and `setstatus` no longer spend minutes on stale rows.
+- Fixed vertical wrapper wallclock checks so each inner job is measured from its own start time instead of the wrapper start time, and restored the vertical retry allowance. This prevents later inner jobs or retries from causing premature cancellations #3478
 
 **New Features:**
 
