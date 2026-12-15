@@ -2956,10 +2956,9 @@ def test_check_inner_job_wallclock(mocker, vertical_wrapper, is_over, expected):
     inner = Job("inner", 2, Status.RUNNING, 0)
     inner._wallclock_in_seconds = 100
     inner.retrials = 2
-    wrapper = _make_wrapper_job(mocker, inner_jobs=[inner])
-    wrapper.wrapper_type = "vertical" if vertical_wrapper else "horizontal"
+    inner.wrapper_type = "vertical" if vertical_wrapper else "horizontal"
     is_over_mock = mocker.patch.object(Job, "is_over_wallclock", return_value=is_over)
-    result = wrapper._check_inner_job_wallclock(inner, vertical_wrapper=vertical_wrapper)
+    result = WrapperJob._check_inner_job_wallclock(inner)
     assert result == expected
     expected_wallclock = 100 * (2 + 1) if vertical_wrapper else 100
     is_over_mock.assert_called_once_with(expected_wallclock)
