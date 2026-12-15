@@ -3585,6 +3585,12 @@ class JobList:
             parents_nodes = {}
             for parent_name in parents_edge_info.keys():
                 parent_job = self.graph.nodes[parent_name]["job"]
+                # TODO: packed parents are persisted by the wrapper path and the graph
+                # copy can be stale, so status and retry counters are reconciled from
+                # the database here. ``select_children_jobs`` in
+                # autosubmit/database/managers/job_list.py uses the opposite rule and
+                # lets non-None caller-supplied counters override the database. Unify
+                # both paths behind one source-of-truth rule, out of scope here.
                 if not self.disable_save and parent_job.id and int(parent_job.id) in self.job_package_map:
                     parent_data = self.dbmanager.load_job_by_name(parent_name)
                     if parent_data:

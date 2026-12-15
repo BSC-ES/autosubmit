@@ -388,6 +388,10 @@ class JobsDbManager(DbManager):
             table.c.updated_log <= table.c.fail_count
         )
         return [dict(job) for job in self.select_where_with_columns(table, condition)]
+    # TODO: non-None caller-supplied counters override the database row here,
+    # while packed parents in ``JobList._update_waiting_and_delayed_jobs``
+    # (autosubmit/job/job_list.py) are reconciled from the database. Unify both
+    # paths behind one source-of-truth rule, out of scope here.
     def select_children_jobs(
             self,
             job_list: list[str | Any],
