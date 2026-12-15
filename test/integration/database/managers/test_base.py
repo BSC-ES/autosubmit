@@ -16,6 +16,7 @@
 # along with Autosubmit.  If not, see <http://www.gnu.org/licenses/>.
 
 """Integration tests for the base ``DbManager``."""
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -128,3 +129,22 @@ def test_update_where(monkeypatch, tmp_path, where_type: str) -> None:
     rows = db_manager.select_where_with_columns(ExperimentTable, {'name': 'test_experiment'})
     assert rows
     assert dict(rows[0])['description'] == 'Updated description'
+
+
+def test_where_in_large_list(
+        tmp_path: "LocalPath",
+        seed_experiments: Callable[[DbManager, int], list[str]]) -> None:
+    """Large ``IN`` lists work across select, update, and delete."""
+    db_manager = _create_db_manager(tmp_path / "large_in_lists.db")
+    names = seed_experiments(db_manager, 1200)
+
+    rows = db_manager.select_where_with_columns(ExperimentTable, {"name": names})
+    assert {dict(row)["name"] for row in rows} == set(names)
+
+    updated = db_manager.update_where(
+        ExperimentTable.name, {"description": "updated"}, {"name": names})
+    assert updated == len(names)
+
+    deleted = db_manager.delete_where(ExperimentTable.name, {"name": names})
+    assert deleted == len(names)
+    assert db_manager.count(ExperimentTable.name) == 0

@@ -19,7 +19,7 @@
 
 import os
 import pwd
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from pathlib import Path
 from textwrap import dedent
 from typing import TYPE_CHECKING
@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from autosubmit.config.basicconfig import BasicConfig
+from autosubmit.database.models.tables import ExperimentTable
 from autosubmit.install import create_required_directories
 
 if TYPE_CHECKING:
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
     # noinspection PyProtectedMember
     from py._path.local import LocalPath  # type: ignore
     from pytest import FixtureRequest
+
+    from autosubmit.database.managers.base import DbManager
 
 
 
@@ -223,3 +226,24 @@ def experiment_config_fixture(session_mocker):
         "autosubmit.database.db_common.get_experiment_description",
         return_value=[["test experiment"]],
     )
+
+
+@pytest.fixture
+def seed_experiments() -> Callable[["DbManager", int], list[str]]:
+    """Return a factory that seeds rows into the experiments table."""
+
+    def _seed(db_manager: "DbManager", count: int) -> list[str]:
+        db_manager.create_table(ExperimentTable.name)
+        names = [f"job{i}" for i in range(count)]
+        db_manager.insert_many(ExperimentTable.name, [
+            {
+                "id": i,
+                "name": name,
+                "description": "initial",
+                "autosubmit_version": "4.2.0",
+            }
+            for i, name in enumerate(names)
+        ])
+        return names
+
+    return _seed
