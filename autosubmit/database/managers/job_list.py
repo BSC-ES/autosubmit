@@ -391,6 +391,9 @@ class JobsDbManager(DbManager):
         """
         Select child jobs from the database, optionally filtered by members.
 
+        Parent edges, child edges, and child jobs are read with chunked ``IN``
+        filters, and the ``members`` filter is applied in memory.
+
         :param job_list: List of jobs to find children for.
         :param members: Optional list of member identifiers to filter child jobs.
         :return: List of child jobs.
@@ -398,44 +401,44 @@ class JobsDbManager(DbManager):
         jobs_table: Table = self.table_registry.get(JobsTable.name)
         experiment_structure_table: Table = self.table_registry.get(ExperimentStructureTable.name)
 
-
         self.create_table(jobs_table.name)
         self.create_table(experiment_structure_table.name)
         children_names = set()
         job_list_tmp = [dict(job) for job in job_list]
         by_name = {job['name']: job for job in job_list_tmp}
-        # TODO(performance): this issues one SELECT per in-memory job to collect its
-        # children. Batch it with ``e_from IN (...)`` and chunk both this query and the
-        # ``e_to IN (...)`` query below with the dialect batch size in a follow-up PR.
-        for job in job_list_tmp:
-            child_rows = [dict(child) for child in
-                          self.select_where_with_columns(experiment_structure_table, {'e_from': job['name']})]
-            for row in child_rows:
-                children_names.add(row['e_to'])
+        names_in_memory = list(by_name)
+        if names_in_memory:
+            parent_rows = self.select_where_with_columns(
+                experiment_structure_table, {'e_from': names_in_memory})
+            for row in parent_rows:
+                children_names.add(dict(row)['e_to'])
 
         if children_names:
+            children_list = list(children_names)
             with self._get_engine(experiment_structure_table.name).begin() as conn:
-                rows = conn.execute(
-                    select(
-                        experiment_structure_table.c.e_from,
-                        experiment_structure_table.c.e_to,
-                        experiment_structure_table.c.accepted_statuses,
-                        experiment_structure_table.c.from_step,
-                        jobs_table.c.status.label("parent_status"),
-                        jobs_table.c.current_checkpoint_step.label("parent_checkpoint_step"),
-                    ).select_from(
-                        experiment_structure_table.join(
-                            jobs_table,
-                            experiment_structure_table.c.e_from == jobs_table.c.name
-                        )
-                    ).where(
-                        experiment_structure_table.c.e_to.in_(children_names)
-                    )
-                )
-
+                # The query below adds no bound parameters outside the ``IN`` list.
+                batch_size = max(1, batch_size_for(1, conn.dialect.name))
                 all_edges: dict[str, list] = {}
-                for row in rows:
-                    all_edges.setdefault(row.e_to, []).append(row)
+                for batch in chunked(children_list, batch_size):
+                    rows = conn.execute(
+                        select(
+                            experiment_structure_table.c.e_from,
+                            experiment_structure_table.c.e_to,
+                            experiment_structure_table.c.accepted_statuses,
+                            experiment_structure_table.c.from_step,
+                            jobs_table.c.status.label("parent_status"),
+                            jobs_table.c.current_checkpoint_step.label("parent_checkpoint_step"),
+                        ).select_from(
+                            experiment_structure_table.join(
+                                jobs_table,
+                                experiment_structure_table.c.e_from == jobs_table.c.name
+                            )
+                        ).where(
+                            experiment_structure_table.c.e_to.in_(batch)
+                        )
+                    ).fetchall()
+                    for row in rows:
+                        all_edges.setdefault(row.e_to, []).append(row)
 
                 keep = set()
                 for child_name, edges in all_edges.items():
@@ -462,21 +465,15 @@ class JobsDbManager(DbManager):
 
                 children_names = keep
 
-        for child_name in children_names:
-            if child_name not in by_name:
-                where = {'name': child_name}
-                if members is not None:
-                    from sqlalchemy import and_
-                    condition = and_(
-                        jobs_table.c.name == child_name,
-                        or_(jobs_table.c.member.in_(members), jobs_table.c.member.is_(None))
-                    )
-                    matches = self.select_where_with_columns(jobs_table, condition)
-                else:
-                    matches = self.select_where_with_columns(jobs_table, where)
-                if matches:
-                    child = matches[0]
-                    job_list.append(child)
+        wanted_names = [name for name in children_names if name not in by_name]
+        child_rows = self.select_where_with_columns(
+            jobs_table, {'name': wanted_names}) if wanted_names else []
+        for child in child_rows:
+            if members is not None:
+                member = dict(child).get('member')
+                if member not in members and member is not None:
+                    continue
+            job_list.append(child)
 
         return job_list
 
@@ -651,6 +648,8 @@ class JobsDbManager(DbManager):
     def select_edges(self, job_list: list[dict[str, Any]] | None = None, only_parents: bool = False) -> list[dict[str, Any]]:
         """Return edges from the database, optionally filtered by job list.
 
+        Each side is read with one chunked ``IN`` query over all job names.
+
         :param job_list: Optional list of jobs to filter edges by. If None, all edges are returned.
         :param only_parents: If True, return only parent edges (e_from).
         :return: List of edge dictionaries.
@@ -661,11 +660,10 @@ class JobsDbManager(DbManager):
         if not job_list:
             return [dict(edge) for edge in self.select_all_with_columns(table.name)]
 
-        graph = set()
-        for job in job_list:
-            graph.update(self.select_where_with_columns(table, {'e_from': job['name']}))
-            if not only_parents:
-                graph.update(self.select_where_with_columns(table, {'e_to': job['name']}))
+        names = [job['name'] for job in job_list]
+        graph = set(self.select_where_with_columns(table, {'e_from': names}))
+        if not only_parents:
+            graph.update(self.select_where_with_columns(table, {'e_to': names}))
 
         return [dict(edge) for edge in graph]
 
@@ -931,15 +929,24 @@ class JobsDbManager(DbManager):
         """
         Update the status of wrapper jobs in the database.
 
+        Duplicate package identifiers keep the last status. Packages are
+        grouped by final status so each group is updated with a chunked ``IN``.
+
         :param packages: List of wrapper job dictionaries.
         """
         wrapper_info_table: Table = self.table_registry.get(WrapperInfoTable.name)
         self.create_table(wrapper_info_table.name)
 
+        status_by_id: dict[Any, str] = {}
         for package in packages:
-            where = {'id': package['id']}
-            values = {'status': Status.VALUE_TO_KEY[int(package['status'])]}
-            self.update_where(wrapper_info_table.name, values, where)
+            status_by_id[package['id']] = Status.VALUE_TO_KEY[int(package['status'])]
+
+        ids_by_status: dict[str, list[Any]] = {}
+        for package_id, status_key in status_by_id.items():
+            ids_by_status.setdefault(status_key, []).append(package_id)
+
+        for status_key, ids in ids_by_status.items():
+            self.update_where(wrapper_info_table.name, {'status': status_key}, {'id': ids})
 
     def get_wrappers_id_from_db(self) -> list[int]:
         """

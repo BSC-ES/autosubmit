@@ -18,10 +18,35 @@
 from unittest.mock import create_autospec, patch
 
 import pytest
+from sqlalchemy import event
 
 from autosubmit.database.managers.job_list import JobsDbManager
-from autosubmit.database.models.tables import ExperimentStructureTable, JobsTable
+from autosubmit.database.models.tables import (
+    ExperimentStructureTable,
+    JobsTable,
+    WrapperInfoTable,
+)
 from autosubmit.database.schema_version import get_schema_version
+
+
+@pytest.fixture
+def traced_jobs_db(tmp_path):
+    """Yield a JobsDbManager plus executed statements and max parameter count."""
+    with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
+        mgr = JobsDbManager(schema="test_batching")
+        statements: list[str] = []
+        params = {"max": 0}
+
+        def record(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+            count = len(parameters[0]) if executemany and parameters else len(parameters or ())
+            params["max"] = max(params["max"], count)
+
+        event.listen(mgr.engine, "before_cursor_execute", record)
+        try:
+            yield mgr, statements, params
+        finally:
+            event.remove(mgr.engine, "before_cursor_execute", record)
 
 
 def test_jobs_db_manager_records_schema_version(tmp_path):
@@ -523,3 +548,98 @@ def _should_delete(job, section_diff):
 )
 def test_should_delete_job_splits(job_overrides, section_diff, expected):
     assert _should_delete(_job(**job_overrides), section_diff) is expected
+
+
+@pytest.mark.parametrize(
+    "only_parents,expected_edges",
+    [
+        (False, {("a0", "a1"), ("a1", "a2"), ("a2", "a3"), ("a3", "a0"), ("x0", "a4"), ("a5", "x1")}),
+        (True, {("a0", "a1"), ("a1", "a2"), ("a2", "a3"), ("a3", "a0"), ("a5", "x1")}),
+    ],
+    ids=["all_sides", "only_parents"],
+)
+def test_select_edges_batches_by_side(
+        monkeypatch, traced_jobs_db, only_parents, expected_edges):
+    """select_edges reads each side once with chunked IN filters."""
+    mgr, statements, params = traced_jobs_db
+    monkeypatch.setattr("autosubmit.database.utils.max_params", lambda _dialect: 4)
+    edges = [{"e_from": a, "e_to": b, "accepted_statuses": "COMPLETED",
+              "from_step": 0, "is_satisfied": False} for a, b in [
+        ("a0", "a1"), ("a1", "a2"), ("a2", "a3"), ("a3", "a0"),
+        ("x0", "a4"), ("a5", "x1"), ("x2", "x3"),
+    ]]
+    mgr.save_edges(edges)
+    statements.clear()
+    params["max"] = 0
+
+    result = mgr.select_edges([{"name": f"a{i}"} for i in range(6)], only_parents=only_parents)
+
+    actual = {(dict(edge)["e_from"], dict(edge)["e_to"]) for edge in result}
+    assert actual == expected_edges
+    assert len(result) == len(expected_edges)
+    selects = [s for s in statements
+               if s.lstrip().upper().startswith("SELECT") and "experiment_structure" in s]
+    assert len(selects) == (2 if only_parents else 4)
+    assert params["max"] <= 4
+    all_edges = {(dict(edge)["e_from"], dict(edge)["e_to"]) for edge in mgr.select_edges([])}
+    assert all_edges == {(edge["e_from"], edge["e_to"]) for edge in edges}
+
+
+def test_select_children_jobs_is_batched(monkeypatch, traced_jobs_db):
+    """select_children_jobs batches reads and preserves members and tuple rows."""
+    mgr, statements, params = traced_jobs_db
+    monkeypatch.setattr("autosubmit.database.utils.max_params", lambda _dialect: 4)
+    jobs_table = mgr.table_registry.get(JobsTable.name)
+    mgr.create_table(jobs_table.name)
+    members = ["fc0", "fc1", None, "fc0", "fc1", None]
+    mgr.insert_many(jobs_table.name, [
+        {"name": f"p{i}", "status": "COMPLETED", "member": None, "fail_count": 0} for i in range(6)
+    ] + [
+        {"name": f"c{i}", "status": "WAITING", "member": members[i], "fail_count": 0}
+        for i in range(6)
+    ])
+    mgr.save_edges([
+        {"e_from": f"p{i}", "e_to": f"c{i}", "accepted_statuses": "COMPLETED",
+         "from_step": 0, "is_satisfied": False} for i in range(6)
+    ])
+    parents = mgr.select_where_with_columns(jobs_table, {"name": [f"p{i}" for i in range(6)]})
+    statements.clear()
+    params["max"] = 0
+
+    children = mgr.select_children_jobs(parents, members=["fc0"])
+
+    assert {dict(row)["name"] for row in children} == {f"p{i}" for i in range(6)} | {"c0", "c2", "c3", "c5"}
+    assert all(isinstance(row, tuple) for row in children)
+    selects = [s for s in statements
+               if s.lstrip().upper().startswith("SELECT")
+               and ("experiment_structure" in s or "jobs" in s)]
+    assert len(selects) == 6
+    assert params["max"] <= 4
+
+
+def test_wrapper_status_batching_and_last_wins(monkeypatch, traced_jobs_db):
+    """update_wrapper_status groups by final status and keeps the last duplicate."""
+    from autosubmit.job.job_common import Status
+    mgr, statements, params = traced_jobs_db
+    monkeypatch.setattr("autosubmit.database.utils.max_params", lambda _dialect: 4)
+    table = mgr.table_registry.get(WrapperInfoTable.name)
+    mgr.create_table(table.name)
+    mgr.insert_many(table.name, [
+        {"name": f"pkg{i}", "id": i, "status": "WAITING"} for i in range(5)
+    ])
+    packages = [
+        {"id": i, "status": status} for i, status in [
+            (1, Status.READY), (0, Status.RUNNING), (2, Status.READY),
+            (3, Status.READY), (4, Status.READY), (0, Status.READY),
+        ]
+    ]
+    statements.clear()
+    params["max"] = 0
+
+    mgr.update_wrapper_status(packages)
+
+    updates = [s for s in statements if s.lstrip().upper().startswith("UPDATE")]
+    assert len(updates) == 2
+    assert params["max"] <= 4
+    rows = {dict(row)["id"]: dict(row)["status"] for row in mgr.select_all_with_columns(table.name)}
+    assert rows == {0: "READY", 1: "READY", 2: "READY", 3: "READY", 4: "READY"}
