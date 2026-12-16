@@ -617,6 +617,26 @@ def test_select_children_jobs_is_batched(monkeypatch, traced_jobs_db):
     assert params["max"] <= 4
 
 
+def test_load_jobs_by_names_batches_and_preserves_order(monkeypatch, traced_jobs_db):
+    """load_jobs_by_names batches by limit, keeps first-seen order, and skips empty SQL."""
+    mgr, statements, params = traced_jobs_db
+    monkeypatch.setattr("autosubmit.database.utils.max_params", lambda _dialect: 4)
+    table = mgr.table_registry.get(JobsTable.name)
+    mgr.create_table(table.name)
+    mgr.insert_many(table.name, [{"name": f"job{i}", "status": "WAITING", "fail_count": 0} for i in range(5)])
+    statements.clear()
+    params["max"] = 0
+    rows = mgr.load_jobs_by_names(["job3", "job0", "missing", "job3", "job4", "job1", "job2", "job0"])
+    assert [row["name"] for row in rows] == ["job3", "job0", "job4", "job1", "job2"]
+    selects = [s for s in statements if s.lstrip().upper().startswith("SELECT") and "FROM jobs" in s]
+    assert len(selects) == 2
+    assert params["max"] <= 4
+    statements.clear()
+    params["max"] = 0
+    assert mgr.load_jobs_by_names([]) == []
+    assert statements == []
+
+
 def test_wrapper_status_batching_and_last_wins(monkeypatch, traced_jobs_db):
     """update_wrapper_status groups by final status and keeps the last duplicate."""
     from autosubmit.job.job_common import Status

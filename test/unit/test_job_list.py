@@ -15,6 +15,7 @@
 # You should have received a copy of the GNU General Public License
 # along with Autosubmit.  If not, see <http://www.gnu.org/licenses/>.
 
+import contextlib
 import datetime
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from unittest.mock import patch
 
 import networkx
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 
 from autosubmit.config.yamlparser import YAMLParserFactory
 from autosubmit.database.models.tables import ExperimentStructureTable, JobsTable
@@ -1844,3 +1845,182 @@ def test_load_inner_jobs_by_section_tracks_loaded_jobs(as_conf):
     job_list.load_inner_jobs_by_section(["APPLICATION"], loaded_tracker)
 
     assert loaded_tracker == {"app4"}
+
+
+@contextlib.contextmanager
+def _capture_statements(job_list: JobList):
+    statements: list[str] = []
+    engine = job_list.dbmanager.engine
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield statements
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+def _count_selects(statements: list[str], table: str) -> int:
+    return sum(1 for s in statements if s.lstrip().upper().startswith("SELECT") and f"FROM {table}" in s)
+
+
+def test_load_jobs_by_names_orders_nodes_and_filters_edges(as_conf):
+    """Bulk job load keeps first-seen order, skips missing names, and filters edges."""
+    job_list = JobList(_EXPID, as_conf, YAMLParserFactory())
+    jobs = [Job(name, index, Status.WAITING, 0) for index, name in enumerate(["job_b", "job_a", "job_c"], 1)]
+    for job in jobs:
+        job.section = "APP"
+    job_list.dbmanager.save_jobs(jobs)
+    job_list.dbmanager.save_edges([
+        {"e_from": e_from, "e_to": e_to, "accepted_statuses": "COMPLETED",
+         "from_step": 0, "is_satisfied": satisfied}
+        for e_from, e_to, satisfied in [
+            ("job_a", "job_b", False), ("job_b", "job_c", True),
+            ("job_a", "outside", False), ("outside", "job_a", False)]])
+    loaded = job_list.load_jobs_by_names(["job_b", "job_a", "missing", "job_b"])
+    assert [job.name for job in loaded] == ["job_b", "job_a"]
+    assert list(job_list.graph.nodes) == ["job_b", "job_a"]
+    assert set(job_list.graph.edges) == {("job_a", "job_b")}
+    assert job_list.graph.edges["job_a", "job_b"]["is_satisfied"] is False
+    assert {parent.name for parent in loaded[0].parents} == {"job_a"}
+    assert loaded[1].platform_name == "LOCAL"
+    assert job_list.load_job_by_name("job_b") is loaded[0]
+    loaded_c = job_list.load_job_by_name("job_c")
+    assert loaded_c.name == "job_c"
+    assert job_list.get_job_by_name("job_c") is loaded_c
+    fallback = Job("graph_only", 99, Status.WAITING, 0)
+    job_list.add_job(fallback)
+    assert job_list.load_job_by_name("graph_only") is fallback
+    assert job_list.load_job_by_name("missing") is None
+
+
+def test_load_inner_jobs_by_section_batches_candidates(as_conf):
+    """load_inner_jobs_by_section bulk-loads all candidates with one edge read."""
+    job_list = JobList(_EXPID, as_conf, YAMLParserFactory())
+    jobs = [Job(f"inner_{name}", index, Status.WAITING, 0) for index, name in enumerate("abc", 1)]
+    existing = Job("inner_existing", 9, Status.WAITING, 0)
+    for job in [*jobs, existing]:
+        job.section = "APP"
+    job_list.dbmanager.save_jobs([*jobs, existing])
+    job_list.dbmanager.save_edges([{"e_from": "inner_a", "e_to": "inner_b",
+                                    "accepted_statuses": "COMPLETED", "from_step": 0,
+                                    "is_satisfied": True}])
+    job_list.add_job(existing)
+    tracker: set[str] = set()
+    with _capture_statements(job_list) as statements:
+        job_list.load_inner_jobs_by_section(["APP"], tracker)
+    assert {job.name for job in job_list.job_list} == {"inner_existing", "inner_a", "inner_b", "inner_c"}
+    assert job_list.get_job_by_name("inner_existing") is existing
+    assert tracker == {"inner_a", "inner_b", "inner_c"}
+    assert job_list.graph.has_edge("inner_a", "inner_b")
+    assert _count_selects(statements, "jobs") <= 2
+    assert _count_selects(statements, "experiment_structure") <= 3
+
+
+def test_load_wrappable_jobs_by_section_batches_and_preserves_semantics(as_conf):
+    """Wrappable loader bulk-prefetches parents and loads only eligible children."""
+    job_list = JobList(_EXPID, as_conf, YAMLParserFactory())
+    app_names = ["app_ok", "app_ok2", "app_blocked", "app_missing_parent", "app_tracked_parent", "app_mem_parent", "app_in_graph", "app_tracked"]
+    app_jobs = [Job(name, index, Status.WAITING, 0) for index, name in enumerate(app_names, 1)]
+    for job in app_jobs:
+        job.section = "APP"
+    parents = [Job("par_shared", 10, Status.RUNNING, 0), Job("par_blocking", 11, Status.RUNNING, 0),
+               Job("par_mem", 12, Status.RUNNING, 0), Job("par_tracked", 13, Status.RUNNING, 0)]
+    for index, job in enumerate(parents):
+        job.section = "APP" if index == 0 else "OTHER"
+    edges = [("par_shared", "app_ok"), ("par_shared", "app_ok2"),
+             ("par_blocking", "app_blocked"), ("par_absent", "app_missing_parent"),
+             ("par_tracked", "app_tracked_parent"), ("par_mem", "app_mem_parent")]
+    job_list.dbmanager.save_jobs([*app_jobs, *parents])
+    job_list.dbmanager.save_edges([
+        {"e_from": e_from, "e_to": e_to, "from_step": 0,
+         "accepted_statuses": "COMPLETED", "is_satisfied": False}
+        for e_from, e_to in edges])
+    parents[2].status = Status.COMPLETED
+    job_list.add_job(parents[2])
+    job_list.add_job(Job("app_in_graph", 99, Status.WAITING, 0))
+    tracker = {"app_tracked", "par_tracked"}
+    with _capture_statements(job_list) as statements:
+        job_list.load_wrappable_jobs_by_section("APP", tracker)
+    loaded = {"par_shared", "app_ok", "app_ok2", "par_blocking",
+              "app_missing_parent", "app_tracked_parent", "app_mem_parent"}
+    assert set(job_list.graph.nodes) == {"par_mem", "app_in_graph"} | loaded
+    assert list(job_list.graph.nodes) == ["par_mem", "app_in_graph", "par_shared", "app_ok",
+                                         "app_ok2", "par_blocking", "app_missing_parent",
+                                         "app_tracked_parent", "app_mem_parent"]
+    assert job_list.get_job_by_name("app_in_graph").id == 99
+    assert tracker == {"app_tracked", "par_tracked"} | loaded
+    assert set(job_list.graph.edges) == {
+        ("par_shared", "app_ok"), ("par_shared", "app_ok2"), ("par_mem", "app_mem_parent")}
+    assert {p.name for p in job_list.get_job_by_name("app_mem_parent").parents} == {"par_mem"}
+    assert _count_selects(statements, "jobs") <= 3
+    assert _count_selects(statements, "experiment_structure") <= 4
+
+
+def test_load_wrappable_does_not_load_unneeded_parents(as_conf):
+    """Skipped candidates do not prefetch or load parents, eligible jobs load only once."""
+    job_list = JobList(_EXPID, as_conf, YAMLParserFactory())
+    db_jobs = [Job("skip_graph", 7, Status.WAITING, 0), Job("skip_tracked", 8, Status.WAITING, 0),
+               Job("load_ok", 9, Status.WAITING, 0), Job("unused_parent", 10, Status.RUNNING, 0),
+               Job("tracked_unused", 11, Status.RUNNING, 0), Job("completed_parent", 12, Status.COMPLETED, 0)]
+    for job in db_jobs[:3]:
+        job.section = "APP"
+    for job in db_jobs[3:]:
+        job.section = "OTHER"
+    job_list.dbmanager.save_jobs(db_jobs)
+    edges = [("unused_parent", "skip_graph"), ("tracked_unused", "skip_tracked"),
+             ("completed_parent", "load_ok")]
+    job_list.dbmanager.save_edges([
+        {"e_from": e_from, "e_to": e_to, "from_step": 0,
+         "accepted_statuses": "COMPLETED", "is_satisfied": False} for e_from, e_to in edges])
+    existing = Job("skip_graph", 99, Status.WAITING, 0)
+    job_list.add_job(existing)
+    tracker = {"skip_tracked"}
+    bound: set[str] = set()
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT") and "FROM jobs" in statement:
+            bound.update(parameters or ())
+    engine = job_list.dbmanager.engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        job_list.load_wrappable_jobs_by_section("APP", tracker)
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+    assert not {"unused_parent", "tracked_unused"} & bound
+    assert {"completed_parent", "load_ok"} <= bound
+    assert job_list.get_job_by_name("skip_graph") is existing
+    assert existing.id == 99
+    assert list(job_list.graph.nodes) == ["skip_graph", "completed_parent", "load_ok"]
+    assert tracker == {"skip_tracked", "completed_parent", "load_ok"}
+
+
+def test_load_wrappers_prefetches_inner_jobs_and_filters_packages(as_conf):
+    """load_wrappers bulk-loads missing inner jobs and preserves package id filtering."""
+    job_list = JobList(_EXPID, as_conf, YAMLParserFactory())
+    db_jobs = [Job("a1", 10, Status.WAITING, 0), Job("a2", 10, Status.WAITING, 0),
+               Job("a_wrong", 11, Status.WAITING, 0), Job("b1", 20, Status.WAITING, 0),
+               Job("orphan1", 30, Status.WAITING, 0)]
+    job_list.dbmanager.save_jobs(db_jobs)
+    wrapper_infos = [{"name": name, "id": wrapper_id, "status": Status.READY, "wallclock": "01:00", "num_processors": 4}
+                     for name, wrapper_id in [("pkg_a", 10), ("pkg_b", 20)]]
+    inner_pairs = [(10, "pkg_a", "a1"), (10, "pkg_a", "a2"), (10, "pkg_a", "a_wrong"),
+                   (20, "pkg_b", "b1"), (30, "pkg_orphan", "orphan1")]
+    inner_jobs = [{"package_id": package_id, "package_name": package_name, "job_name": job_name,
+                   "timestamp": "2023-01-01T00:00:00", "run_id": None}
+                  for package_id, package_name, job_name in inner_pairs]
+    job_list.dbmanager.save_wrappers([(wrapper_infos, inner_jobs)], preview=True, run_id=None)
+    existing_a1 = Job("a1", 10, Status.WAITING, 0)
+    job_list.add_job(existing_a1)
+    with _capture_statements(job_list) as statements:
+        job_list.load_wrappers(preview=True)
+    assert set(job_list.packages_dict) == {"pkg_a", "pkg_b"}
+    assert {job.name for job in job_list.packages_dict["pkg_a"]} == {"a1", "a2"}
+    assert existing_a1 in job_list.packages_dict["pkg_a"]
+    assert {job.name for job in job_list.packages_dict["pkg_b"]} == {"b1"}
+    assert set(job_list.job_package_map) == {10, 20}
+    assert {w.name for w in job_list.job_package_map.values()} == {"pkg_a", "pkg_b"}
+    assert job_list.get_job_by_name("orphan1") is None
+    assert job_list.get_job_by_name("a_wrong") is not None
+    assert _count_selects(statements, "jobs") == 1
+    assert _count_selects(statements, "experiment_structure") == 2

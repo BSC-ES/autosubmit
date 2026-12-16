@@ -675,7 +675,7 @@ class JobList:
                                    loaded_tracker: set[str] | None = None) -> None:
         """Load non-completed jobs of the given sections whose external parents are COMPLETED.
 
-        Jobs are added to the graph and their parents are loaded so the packager can
+        Candidate jobs are bulk-loaded into the graph so the packager can
         evaluate their dependencies in memory.
 
         :param inner_sections: Section names to load jobs from.
@@ -686,13 +686,11 @@ class JobList:
             already_loaded = {n for n in self.graph.nodes
                              if self.graph.nodes[n]['job'].status != Status.COMPLETED}
             candidates = self.dbmanager.select_loadable_inner_jobs(inner_sections, already_loaded)
-            for candidate in candidates:
-                candidate_dict = dict(candidate)
-                loaded = self.load_job_by_name(candidate_dict['name'])
-                if loaded is not None:
-                    self.add_job(loaded)
-                    if loaded_tracker is not None:
-                        loaded_tracker.add(loaded.name)
+            candidate_names = [dict(candidate)['name'] for candidate in candidates]
+            for loaded in self.load_jobs_by_names(candidate_names):
+                self.add_job(loaded)
+                if loaded_tracker is not None:
+                    loaded_tracker.add(loaded.name)
 
     def process_wrapper_jobs(self, wrapper_section: str, inner_sections: list[str],
                              loaded_tracker: set[str] | None = None) -> None:
@@ -720,6 +718,8 @@ class JobList:
     def load_wrappable_jobs_by_section(self, section: str, loaded_tracker: set[str]) -> None:
         """Load non-completed jobs from a section whose cross-section parents are all COMPLETED.
 
+        Missing parent rows are prefetched and the selected jobs are
+        bulk-loaded in the same order as the sequential eligibility pass.
         Skips jobs already in memory or tracked. Tracks newly loaded names
         in ``loaded_tracker`` for later cleanup.
 
@@ -732,37 +732,86 @@ class JobList:
         candidates = [j for j in current_section_jobs if j.get('status') != 'COMPLETED']
         if not candidates:
             return
-        all_edges = self.dbmanager.select_edges(candidates)
-        parents_by_child = {}
-        for edge in all_edges:
-            child_name = edge['e_to']
-            if child_name not in parents_by_child:
-                parents_by_child[child_name] = []
-            parents_by_child[child_name].append(edge)
-        for candidate in candidates:
+        parents_by_child: dict[str, list[dict[str, Any]]] = {}
+        for edge in self.dbmanager.select_edges(candidates):
+            parents_by_child.setdefault(edge['e_to'], []).append(edge)
+        names_to_load = self._plan_wrappable_loads(section, candidates, parents_by_child, loaded_tracker)
+        if names_to_load:
+            self.load_jobs_by_names(names_to_load)
+
+    def _plan_wrappable_loads(
+            self,
+            section: str,
+            candidates: list[dict[str, Any]],
+            parents_by_child: dict[str, list[dict[str, Any]]],
+            loaded_tracker: set[str],
+    ) -> list[str]:
+        """Return job names to bulk-load for one wrappable section pass.
+
+        Prefetched parent states let the eligibility pass mirror the original
+        sequential load order without issuing one query per parent or child.
+        Selected parents and children are added to ``loaded_tracker`` in
+        encounter order.
+
+        :param section: Section name being loaded.
+        :param candidates: Non-completed job rows from the section.
+        :param parents_by_child: Incoming edges grouped by child job name.
+        :param loaded_tracker: Set updated with the selected job names.
+        :return: Job names to load in encounter order.
+        """
+        known_jobs: dict[str, tuple[str | None, int]] = {
+            job.name: (job.section, job.status) for job in self.job_list
+        }
+        pending_candidates = [
+            candidate for candidate in candidates
+            if candidate['name'] not in known_jobs and candidate['name'] not in loaded_tracker
+        ]
+        missing_parents = list(dict.fromkeys(
+            edge['e_from']
+            for candidate in pending_candidates
+            for edge in parents_by_child.get(candidate['name'], [])
+            if edge['e_from'] not in known_jobs and edge['e_from'] not in loaded_tracker
+        ))
+        parent_rows = (
+            self.dbmanager.load_jobs_by_names(missing_parents) if missing_parents else []
+        )
+        prefetched_parents = {
+            row['name']: (row.get('section'), Status.KEY_TO_VALUE[row['status']])
+            for row in parent_rows
+        }
+
+        names_to_load: list[str] = []
+        for candidate in pending_candidates:
             name = candidate['name']
-            if self.get_job_by_name(name) or name in loaded_tracker:
+            if name in known_jobs or name in loaded_tracker:
                 continue
-            can_be_loaded = True
-            if name in parents_by_child:
-                for edge in parents_by_child[name]:
-                    p_job = self.get_job_by_name(edge['e_from'])
-                    if not p_job and edge['e_from'] not in loaded_tracker:
-                        p_job = self.load_job_by_name(edge['e_from'])
-                        if p_job:
-                            loaded_tracker.add(edge['e_from'])
-                    if (
-                        p_job
-                        and p_job.section != section
-                        and p_job.status != Status.COMPLETED
-                        and not edge.get("is_satisfied", False)
-                    ):
-                        can_be_loaded = False
-                        break
-            if can_be_loaded:
-                loaded = self.load_job_by_name(name)
-                if loaded:
-                    loaded_tracker.add(name)
+            blocked = False
+            for edge in parents_by_child.get(name, []):
+                parent_name = edge['e_from']
+                parent_state = known_jobs.get(parent_name)
+                if parent_state is None and parent_name not in loaded_tracker:
+                    parent_state = prefetched_parents.get(parent_name)
+                    if parent_state is not None:
+                        known_jobs[parent_name] = parent_state
+                        loaded_tracker.add(parent_name)
+                        names_to_load.append(parent_name)
+                if parent_state is None:
+                    continue
+                parent_section, parent_status = parent_state
+                if (parent_section != section
+                        and parent_status != Status.COMPLETED
+                        and not edge.get("is_satisfied", False)):
+                    blocked = True
+                    break
+            if blocked:
+                continue
+            known_jobs[name] = (
+                candidate.get('section'),
+                Status.KEY_TO_VALUE[candidate['status']],
+            )
+            loaded_tracker.add(name)
+            names_to_load.append(name)
+        return names_to_load
 
     def ensure_parents_loaded(self, job: Job) -> None:
         """Load parent Job objects for a job from the database if not already set.
@@ -2951,23 +3000,39 @@ class JobList:
         self.total_size, self.completed_size, self.failed_size = self.dbmanager.get_job_list_size()
         return nodes
 
-    def load_job_by_name(self, job_name: str) -> Job | None:
+    def load_jobs_by_names(self, job_names: list[str]) -> list[Job]:
+        """Load jobs and their edges from the database by name.
+
+        :param job_names: Names of the jobs to load.
+        :return: List of loaded ``Job`` objects in first-seen input order.
         """
-        Loads a job by its name from the database.
+        unique_names = list(dict.fromkeys(job_names))
+        if not unique_names:
+            return []
+        nodes = self.dbmanager.load_jobs_by_names(unique_names)
+        if not nodes:
+            return []
+        edges = self.dbmanager.load_edges(nodes, full_load=False)
+        for node in nodes:
+            self._add_job_node_with_platform(node)
+        for edge in (edge for edge in edges if
+                     edge.get("e_from", "") in self.graph.nodes and edge.get("e_to", "") in self.graph.nodes):
+            self._add_edge_and_parent(edge)
+        return [self.graph.nodes[node["name"]]["job"] for node in nodes]
+
+    def load_job_by_name(self, job_name: str) -> Job | None:
+        """Load a job by name, preferring an existing graph node over the database.
+
+        The database is queried only when the graph node is absent.
 
         :param job_name: Name of the job to load.
-        :return: The loaded job object or None if not found.
+        :return: The existing or loaded job object, or None if not found.
         """
-        node = self.dbmanager.load_job_by_name(job_name)
-        if node:
-            edges = self.dbmanager.load_edges([node], full_load=False)
-            self._add_job_node_with_platform(node)
-            for edge in (edge for edge in edges if
-                         edge.get("e_from", "") in self.graph.nodes and edge.get("e_to", "") in self.graph.nodes):
-                self._add_edge_and_parent(edge)
-        # get node from the graph
         node_data = self.graph.nodes.get(job_name)
-        return node_data['job'] if node_data else None
+        if node_data:
+            return node_data['job']
+        loaded = self.load_jobs_by_names([job_name])
+        return loaded[0] if loaded else None
 
     def save_edges(self):
         """Persists the job edges"""
@@ -3733,7 +3798,8 @@ class JobList:
 
     def load_wrappers(self, preview: bool = False) -> None:
         """Load wrapper jobs and their inner jobs from the database, and populate the job package map.
-        Only wrappers matching the current ``run_id`` are loaded.
+        Only wrappers matching the current ``run_id`` are loaded. Missing inner
+        jobs for known wrapper packages are bulk-loaded into the graph first.
 
         :param preview: If True, load wrappers in preview mode.
         """
@@ -3750,6 +3816,16 @@ class JobList:
                 inner_jobs_by_package[job['package_name']] = []
             inner_jobs_by_package[job['package_name']].append(job['job_name'])
 
+        missing_inner_job_names: list[str] = []
+        for package_name, job_names in inner_jobs_by_package.items():
+            if package_name not in wrappers_info:
+                continue
+            for job_name in job_names:
+                if self.get_job_by_name(job_name) is None:
+                    missing_inner_job_names.append(job_name)
+        if missing_inner_job_names:
+            self.load_jobs_by_names(list(dict.fromkeys(missing_inner_job_names)))
+
         # Attach job objects to each wrapper's job list and update packages_dict
         for package_name, job_names in inner_jobs_by_package.items():
             if package_name in wrappers_info:
@@ -3757,8 +3833,6 @@ class JobList:
                     wrappers_info[package_name]["job_list"] = []
                 for job_name in job_names:
                     job = self.get_job_by_name(job_name)
-                    if not job:
-                        job = self.load_job_by_name(job_name)
                     if not job:
                         continue
                     if job.id == wrappers_info[package_name]["id"]:

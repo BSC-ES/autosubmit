@@ -168,6 +168,26 @@ class JobsDbManager(DbManager):
             return None
         return dict(zip(table.c.keys(), row))
 
+    def load_jobs_by_names(self, job_names: list[str]) -> list[dict[str, Any]]:
+        """Load jobs by their names from the database.
+
+        Duplicate names are collapsed preserving first-seen order. Missing
+        names are omitted and rows are returned in first-seen input order.
+
+        :param job_names: Names of the jobs to load.
+        :return: List of job dictionaries in first-seen input order.
+        """
+        unique_names = list(dict.fromkeys(job_names))
+        if not unique_names:
+            return []
+        table: Table = self.table_registry.get(JobsTable.name)
+        rows = self.select_where_with_columns(table, {'name': unique_names})
+        rows_by_name: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            row_data = dict(row)
+            rows_by_name[row_data['name']] = row_data
+        return [rows_by_name[name] for name in unique_names if name in rows_by_name]
+
     def get_job_list_size(self) -> tuple[int, int, int]:
         """Return the total, completed and failed job counts."""
         table: Table = self.table_registry.get(JobsTable.name)
