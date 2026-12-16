@@ -1865,6 +1865,61 @@ def _count_selects(statements: list[str], table: str) -> int:
     return sum(1 for s in statements if s.lstrip().upper().startswith("SELECT") and f"FROM {table}" in s)
 
 
+def test_load_jobs_by_names_prefers_existing_graph_jobs(as_conf):
+    """load_jobs_by_names reuses graph jobs and queries only absent names."""
+    job_list = JobList(_EXPID, as_conf, YAMLParserFactory())
+    db_existing = Job("shared", 1, Status.WAITING, 0)
+    db_new = Job("new_job", 2, Status.RUNNING, 0)
+    for job in (db_existing, db_new):
+        job.section = "APP"
+    job_list.dbmanager.save_jobs([db_existing, db_new])
+    job_list.dbmanager.save_edges([{
+        "e_from": "shared", "e_to": "new_job", "from_step": 0,
+        "accepted_statuses": "COMPLETED", "is_satisfied": False,
+    }])
+    existing = Job("shared", 99, Status.COMPLETED, 0)
+    job_list.add_job(existing)
+
+    job_selects: list[list[Any]] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT") and "FROM jobs" in statement:
+            job_selects.append(list(parameters or ()))
+
+    engine = job_list.dbmanager.engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        loaded = job_list.load_jobs_by_names(["shared", "new_job", "missing", "shared"])
+        first_selects = [list(params) for params in job_selects]
+        job_selects.clear()
+        reloaded = job_list.load_jobs_by_names(["shared"])
+        second_selects = [list(params) for params in job_selects]
+        job_selects.clear()
+        empty = job_list.load_jobs_by_names([])
+        empty_selects = [list(params) for params in job_selects]
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert [job.name for job in loaded] == ["shared", "new_job"]
+    assert loaded[0] is existing
+    assert job_list.get_job_by_name("shared") is existing
+    assert loaded[0].id == 99
+    assert loaded[0].status == Status.COMPLETED
+    assert existing.id == 99
+    assert existing.status == Status.COMPLETED
+    assert loaded[1].name == "new_job"
+    assert loaded[1].id == 2
+    assert job_list.graph.has_edge("shared", "new_job")
+    assert {parent.name for parent in loaded[1].parents} == {"shared"}
+    first_bound = {name for params in first_selects for name in params}
+    assert "shared" not in first_bound
+    assert "new_job" in first_bound
+    assert reloaded == [existing]
+    assert second_selects == []
+    assert empty == []
+    assert empty_selects == []
+
+
 def test_load_jobs_by_names_orders_nodes_and_filters_edges(as_conf):
     """Bulk job load keeps first-seen order, skips missing names, and filters edges."""
     job_list = JobList(_EXPID, as_conf, YAMLParserFactory())
@@ -1906,12 +1961,17 @@ def test_load_inner_jobs_by_section_batches_candidates(as_conf):
     job_list.dbmanager.save_edges([{"e_from": "inner_a", "e_to": "inner_b",
                                     "accepted_statuses": "COMPLETED", "from_step": 0,
                                     "is_satisfied": True}])
+    existing.id = 99
+    existing.status = Status.COMPLETED
     job_list.add_job(existing)
     tracker: set[str] = set()
     with _capture_statements(job_list) as statements:
         job_list.load_inner_jobs_by_section(["APP"], tracker)
     assert {job.name for job in job_list.job_list} == {"inner_existing", "inner_a", "inner_b", "inner_c"}
-    assert job_list.get_job_by_name("inner_existing") is existing
+    graph_existing = job_list.get_job_by_name("inner_existing")
+    assert graph_existing is existing
+    assert graph_existing.id == 99
+    assert graph_existing.status == Status.COMPLETED
     assert tracker == {"inner_a", "inner_b", "inner_c"}
     assert job_list.graph.has_edge("inner_a", "inner_b")
     assert _count_selects(statements, "jobs") <= 2

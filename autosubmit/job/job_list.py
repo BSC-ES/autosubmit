@@ -676,15 +676,16 @@ class JobList:
         """Load non-completed jobs of the given sections whose external parents are COMPLETED.
 
         Candidate jobs are bulk-loaded into the graph so the packager can
-        evaluate their dependencies in memory.
+        evaluate their dependencies in memory. Every existing graph node is
+        excluded from database selection, including in-memory ``COMPLETED``
+        jobs, so existing jobs are never replaced or tracked.
 
         :param inner_sections: Section names to load jobs from.
         :param loaded_tracker: Optional set updated with the names of the jobs loaded
             from the database, so the caller can unload them later.
         """
         if not self.disable_save:
-            already_loaded = {n for n in self.graph.nodes
-                             if self.graph.nodes[n]['job'].status != Status.COMPLETED}
+            already_loaded = set(self.graph.nodes)
             candidates = self.dbmanager.select_loadable_inner_jobs(inner_sections, already_loaded)
             candidate_names = [dict(candidate)['name'] for candidate in candidates]
             for loaded in self.load_jobs_by_names(candidate_names):
@@ -3001,24 +3002,39 @@ class JobList:
         return nodes
 
     def load_jobs_by_names(self, job_names: list[str]) -> list[Job]:
-        """Load jobs and their edges from the database by name.
+        """Load jobs and their edges by name, preferring existing graph nodes.
+
+        Existing graph jobs are reused and never replaced by database rows.
+        The database is queried only for names missing from the graph, and
+        edges for newly loaded nodes are loaded once. Names missing from both
+        the graph and the database are omitted.
 
         :param job_names: Names of the jobs to load.
-        :return: List of loaded ``Job`` objects in first-seen input order.
+        :return: List of existing and loaded ``Job`` objects in first-seen input order.
         """
         unique_names = list(dict.fromkeys(job_names))
         if not unique_names:
             return []
-        nodes = self.dbmanager.load_jobs_by_names(unique_names)
-        if not nodes:
-            return []
-        edges = self.dbmanager.load_edges(nodes, full_load=False)
-        for node in nodes:
-            self._add_job_node_with_platform(node)
-        for edge in (edge for edge in edges if
-                     edge.get("e_from", "") in self.graph.nodes and edge.get("e_to", "") in self.graph.nodes):
-            self._add_edge_and_parent(edge)
-        return [self.graph.nodes[node["name"]]["job"] for node in nodes]
+        existing_jobs = {
+            name: self.graph.nodes[name]["job"]
+            for name in unique_names
+            if name in self.graph.nodes
+        }
+        missing_names = [name for name in unique_names if name not in self.graph.nodes]
+        new_nodes: list[dict[str, Any]] = []
+        if missing_names:
+            new_nodes = self.dbmanager.load_jobs_by_names(missing_names)
+            if new_nodes:
+                edges = self.dbmanager.load_edges(new_nodes, full_load=False)
+                for node in new_nodes:
+                    self._add_job_node_with_platform(node)
+                for edge in (edge for edge in edges if
+                             edge.get("e_from", "") in self.graph.nodes and edge.get("e_to", "") in self.graph.nodes):
+                    self._add_edge_and_parent(edge)
+        jobs_by_name = dict(existing_jobs)
+        for node in new_nodes:
+            jobs_by_name[node["name"]] = self.graph.nodes[node["name"]]["job"]
+        return [jobs_by_name[name] for name in unique_names if name in jobs_by_name]
 
     def load_job_by_name(self, job_name: str) -> Job | None:
         """Load a job by name, preferring an existing graph node over the database.
