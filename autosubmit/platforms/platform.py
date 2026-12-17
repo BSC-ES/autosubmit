@@ -1461,6 +1461,13 @@ class Platform(ABC):
         """
         raise NotImplementedError  # pragma: no cover
 
+    def delete_previous_checkpoint_files_by_job_names(self, job_names: list[str]) -> None:
+        """Delete all previous CHECKPOINT files for the given job names.
+
+        :param job_names: List of job names whose CHECKPOINT files should be deleted.
+        """
+        raise NotImplementedError  # pragma: no cover
+
     def confirm_done_jobs_via_stat(self, job_list: list) -> dict[str, "Status"]:
         """Confirm that jobs marked as done are actually completed by checking their STAT files.
 

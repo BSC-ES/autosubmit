@@ -624,3 +624,11 @@ def test_base_check_file_exists_raises():
     with pytest.raises(NotImplementedError):
         platform.check_file_exists("file")
 
+
+def test_base_delete_previous_checkpoint_files_raises():
+    """Platform subclasses must implement previous checkpoint cleanup."""
+    platform = Platform("a000", "base", {"LOCAL_ROOT_DIR": "/tmp"})
+
+    with pytest.raises(NotImplementedError):
+        platform.delete_previous_checkpoint_files_by_job_names(["job"])
+

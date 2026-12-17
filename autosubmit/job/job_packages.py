@@ -204,9 +204,20 @@ class JobPackageBase:
         for job in self.jobs:
             job.update_local_logs()
 
-    def _delete_previous_run_files(self):
-        self.platform.delete_previous_run_files_by_job_names([job.name for job in self.jobs if job.fail_count == 0])
-        self.platform.delete_previous_stat_files_by_job_names([job.name for job in self.jobs if job.fail_count == 0])
+    def _delete_previous_run_files(self) -> None:
+        """Delete stale run, STAT and CHECKPOINT files for first-attempt jobs.
+
+        Called while preparing a package for submission (from ``READY`` jobs, or ``PREPARED``
+        when held; wrapper packages may also include their not-yet-ready inner jobs). Skipped
+        when only generating scripts (inspect mode). The cleanup removes all previous attempts:
+        every ``STAT_*`` and ``CHECKPOINT_*`` file (all attempts/steps) plus the
+        ``COMPLETED``/``FAILED`` markers. Only jobs with ``fail_count == 0`` are cleaned, which
+        effectively runs the cleanup once at the start of a run/rerun for each job.
+        """
+        job_names = [job.name for job in self.jobs if job.fail_count == 0]
+        self.platform.delete_previous_run_files_by_job_names(job_names)
+        self.platform.delete_previous_stat_files_by_job_names(job_names)
+        self.platform.delete_previous_checkpoint_files_by_job_names(job_names)
 
     def _create_scripts(self, configuration: 'AutosubmitConfig'):
         raise NotImplementedError  # pragma: no cover

@@ -656,17 +656,18 @@ class EcPlatform(ParamikoPlatform):
                         stderr=subprocess.DEVNULL,
                     )
 
-    def delete_previous_stat_files_by_job_names(self, job_names: list[str]) -> None:
-        """Delete all STAT marker files for the given job names using ecaccess.
+    def _delete_previous_files_by_job_names(self, job_names: list[str], marker: str) -> None:
+        """Delete remote files containing ``marker`` for the given job names via ecaccess.
 
-        Lists the remote log directory via ``ecaccess-file-dir`` and removes any
-        matching ``{name}_STAT_*`` files one at a time.  Overrides the base SSH
-        ``find``-based implementation because EcPlatform runs commands locally.
+        Lists the remote log directory once with ``ecaccess-file-dir`` and removes matching
+        ``{name}{marker}*`` files one at a time.
 
-        :param job_names: Job names whose STAT files should be deleted.
+        :param job_names: Job names whose files should be deleted.
+        :param marker: Marker fragment shared by the file names (e.g. ``_STAT_``).
         """
         if not job_names or self.expid not in str(self.remote_log_dir):
             return
+        kind = marker.strip("_").lower()
         try:
             self.send_command(f"ecaccess-file-dir {self._ec_retry_flag} {self.host}:{self.remote_log_dir}")
             output = self.get_ssh_output()
@@ -674,9 +675,9 @@ class EcPlatform(ParamikoPlatform):
             # ecaccess-file-dir output format: filename|size  NNNN
             for line in output.splitlines():
                 file_name = Path(line.strip().split("|")[0].rstrip("/")).name if line.strip() else ""
-                if "_STAT_" not in file_name:
+                if marker not in file_name:
                     continue
-                stem = file_name.rsplit("_STAT_", 1)[0]
+                stem = file_name.rsplit(marker, 1)[0]
                 if stem not in name_set:
                     continue
                 remote_path = f"{self.host}:{self.remote_log_dir}/{file_name}"
@@ -688,7 +689,28 @@ class EcPlatform(ParamikoPlatform):
                         stderr=subprocess.DEVNULL,
                     )
         except Exception as e:
-            Log.debug(f"Could not delete previous stat files: {e}")
+            Log.debug(f"Could not delete previous {kind} files: {e}")
+
+    def delete_previous_stat_files_by_job_names(self, job_names: list[str]) -> None:
+        """Delete all STAT marker files for the given job names using ecaccess.
+
+        Lists the remote log directory via ``ecaccess-file-dir`` and removes any
+        matching ``{name}_STAT_*`` files one at a time. Overrides the base SSH
+        ``find``-based implementation because EcPlatform runs commands locally.
+
+        :param job_names: Job names whose STAT files should be deleted.
+        """
+        self._delete_previous_files_by_job_names(job_names, "_STAT_")
+
+    def delete_previous_checkpoint_files_by_job_names(self, job_names: list[str]) -> None:
+        """Delete all CHECKPOINT marker files for the given job names using ecaccess.
+
+        Lists the remote log directory via ``ecaccess-file-dir`` and removes any
+        matching ``{name}_CHECKPOINT_*`` files one at a time.
+
+        :param job_names: Job names whose CHECKPOINT files should be deleted.
+        """
+        self._delete_previous_files_by_job_names(job_names, "_CHECKPOINT_")
 
     def cancel_jobs(self, job_ids: list[str]) -> None:
         """Cancel ecaccess jobs by their IDs.

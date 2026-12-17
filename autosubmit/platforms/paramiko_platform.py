@@ -1078,6 +1078,21 @@ class ParamikoPlatform(Platform):
             stat_cmd = f"find {self.remote_log_dir} -maxdepth 1 \\( {stat_name_str} \\) -type f -delete"
             self.send_command(stat_cmd)
 
+    def delete_previous_checkpoint_files_by_job_names(self, job_names: list[str]) -> None:
+        """Deletes all previous CHECKPOINT files for the given job names.
+
+        Removes ``{name}_CHECKPOINT_*`` files from the remote log directory for each job name
+        provided, across all attempts and steps.
+
+        :param job_names: List of job names whose CHECKPOINT files should be deleted.
+        """
+        if job_names and self.expid in str(self.remote_log_dir):  # Ensure we are in the right experiment
+            checkpoint_name_str = " -o ".join(
+                [f"-name '{name}_CHECKPOINT_*'" for name in job_names]
+            )
+            checkpoint_cmd = f"find {self.remote_log_dir} -maxdepth 1 \\( {checkpoint_name_str} \\) -type f -delete"
+            self.send_command(checkpoint_cmd)
+
     @staticmethod
     def _resolve_status(last_line: str) -> int:
         """Resolves the job status based on the last line of the STAT file.
