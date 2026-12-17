@@ -3057,6 +3057,8 @@ class JobList:
         iteration when the job is reloaded.
 
         :param store_change: If True, rename the update file after processing to prevent reloading.
+            If False (dry run), do not cancel active jobs, persist unloaded changes, remove remote
+            checkpoints or archive the update file.
         :return: True if an update file was found (and attempted to process), False otherwise.
         """
         lines = self._read_update_file_lines()
@@ -3064,7 +3066,7 @@ class JobList:
             return False
         job_status_pairs, unloaded_job_status_pairs = self._collect_update_changes(lines)
         if job_status_pairs:
-            change_jobs_status(job_status_pairs, persist=store_change)
+            change_jobs_status(job_status_pairs, cancel_active=store_change, persist=store_change)
             if store_change:
                 for job, _ in job_status_pairs:
                     if job.status not in (Status.COMPLETED, Status.FAILED, Status.SKIPPED):

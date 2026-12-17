@@ -1101,17 +1101,24 @@ def test_update_from_file_skips_invalid_entries(as_conf, mocker, tmp_path, line,
 
 
 @pytest.mark.parametrize(
-    "connected, expected_status, cancel_expected",
+    "store_change, connected, expected_status, cancel_expected",
     [
-        (True, Status.COMPLETED, True),
-        (False, Status.RUNNING, False),
+        (True, True, Status.COMPLETED, True),
+        (True, False, Status.RUNNING, False),
+        (False, True, Status.COMPLETED, False),
+        (False, False, Status.RUNNING, False),
     ],
-    ids=["platform-connected", "platform-not-connected"],
+    ids=[
+        "persist-connected",
+        "persist-not-connected",
+        "dry-run-connected",
+        "dry-run-not-connected",
+    ],
 )
 def test_update_from_file_handles_active_job_by_connection(
-    as_conf, mocker, tmp_path, connected, expected_status, cancel_expected
+    as_conf, mocker, tmp_path, store_change, connected, expected_status, cancel_expected
 ):
-    """Active jobs are cancelled (via the shared helper) only when their platform is reachable."""
+    """Active jobs are cancelled only when persisting and their platform is reachable."""
     job_list = JobList("a000", as_conf, YAMLParserFactory(), disable_save=True)
     platform = _mock_platform(mocker, connected=connected)
     active = Job("job_active", "77", Status.RUNNING, 0)
@@ -1121,7 +1128,7 @@ def test_update_from_file_handles_active_job_by_connection(
     job_list._update_file_path = update_path
     update_path.write_text("job_active COMPLETED\n", encoding="utf-8")
 
-    assert job_list.update_from_file(store_change=False) is True
+    assert job_list.update_from_file(store_change=store_change) is True
     assert active.status == expected_status
     if cancel_expected:
         platform.cancel_jobs.assert_called_once_with(["77"])
