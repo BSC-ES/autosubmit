@@ -97,6 +97,7 @@ class JobList:
         self.run_id: int | None = None
         self._set_status_path = Path(BasicConfig.LOCAL_ROOT_DIR) / self.expid / "status"
         self._update_file_path = self._set_status_path / self._update_file
+        self._checkpoint_poll_warned: set[tuple[str, int]] = set()
 
     @property
     def graph_dict(self) -> list[dict[str, Any]]:
@@ -3259,6 +3260,7 @@ class JobList:
         platform = getattr(job, "platform", None)
         if platform is None or not getattr(platform, "connected", False):
             return step
+        warning_key = (job.name, int(job.checkpoint_attempt or 0))
         try:
             while step < max_step:
                 candidate = step + 1
@@ -3270,8 +3272,11 @@ class JobList:
                 ):
                     break
                 step = candidate
+            self._checkpoint_poll_warned.discard(warning_key)
         except Exception as error:
-            Log.warning(f"Could not refresh the checkpoint step of job '{job.name}': {error}")
+            if warning_key not in self._checkpoint_poll_warned:
+                self._checkpoint_poll_warned.add(warning_key)
+                Log.warning(f"Could not refresh the checkpoint step of job '{job.name}': {error}")
         return step
 
     def _refresh_checkpoint_steps(self, persist: bool = True) -> bool:

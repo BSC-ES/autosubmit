@@ -1279,6 +1279,61 @@ def test_refresh_checkpoint_steps_uses_parent_checkpoint_files(as_conf, mocker):
     assert job_list._refresh_checkpoint_steps() is False
 
 
+def test_refresh_checkpoint_steps_warns_once_per_job_attempt(as_conf, mocker):
+    """Repeated polling errors log one warning per job and no debug spam for the same attempt."""
+    job_list = JobList("a000", as_conf, YAMLParserFactory(), disable_save=True)
+    platform = mocker.MagicMock()
+    platform.connected = True
+    platform.serial_platform = platform
+    platform.check_file_exists.side_effect = RuntimeError("node flaky")
+    parents = [Job(name, job_id, Status.RUNNING, 0) for job_id, name in [(1, "parent"), (2, "parent2")]]
+    for parent in parents:
+        parent.checkpoint_attempt = 1
+        parent.max_checkpoint_step = 2
+        parent.platform = platform
+        job_list.graph.add_node(parent.name, job=parent)
+    warning = mocker.patch("autosubmit.job.job_list.Log.warning")
+    debug = mocker.patch("autosubmit.job.job_list.Log.debug")
+
+    job_list._refresh_checkpoint_steps()
+    job_list._refresh_checkpoint_steps()
+
+    assert warning.call_count == 2
+    assert {call.args[0] for call in warning.call_args_list} == {
+        "Could not refresh the checkpoint step of job 'parent': node flaky",
+        "Could not refresh the checkpoint step of job 'parent2': node flaky",
+    }
+    assert all(parent.current_checkpoint_step == 0 for parent in parents)
+    debug.assert_not_called()
+
+
+def test_refresh_checkpoint_steps_rearms_warning_after_success_and_new_attempt(as_conf, mocker):
+    """A successful poll or a new attempt allows a future error to warn again."""
+    job_list = JobList("a000", as_conf, YAMLParserFactory(), disable_save=True)
+    parent = Job("parent", 1, Status.RUNNING, 0)
+    parent.checkpoint_attempt = 1
+    parent.max_checkpoint_step = 2
+    platform = mocker.MagicMock()
+    platform.connected = True
+    platform.serial_platform = platform
+    parent.platform = platform
+    job_list.graph.add_node(parent.name, job=parent)
+    warning = mocker.patch("autosubmit.job.job_list.Log.warning")
+
+    platform.check_file_exists.side_effect = RuntimeError("node flaky")
+    job_list._refresh_checkpoint_steps()
+    platform.check_file_exists.side_effect = None
+    platform.check_file_exists.return_value = False
+    job_list._refresh_checkpoint_steps()
+    platform.check_file_exists.side_effect = RuntimeError("node flaky")
+    job_list._refresh_checkpoint_steps()
+    assert warning.call_count == 2
+
+    parent.checkpoint_attempt = 2
+    job_list._refresh_checkpoint_steps()
+    assert warning.call_count == 3
+
+
 @pytest.mark.parametrize(
     "edges",
     [
