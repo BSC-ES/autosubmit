@@ -2440,21 +2440,22 @@ class Job:
             checkpoint cleanup.
         """
         previous_attempt = int(self.checkpoint_attempt or 0)
+        previous_step = int(self.current_checkpoint_step or 0)
         self.current_checkpoint_step = 0
         self.checkpoint_attempt = previous_attempt + 1
         if persist:
-            self._remove_checkpoint_files(previous_attempt)
+            self._remove_checkpoint_files(previous_attempt, previous_step)
 
-    def _remove_checkpoint_files(self, attempt: int) -> None:
-        """Remove the checkpoint files of a previous attempt.
+    def _remove_checkpoint_files(self, attempt: int, last_step: int) -> None:
+        """Remove the checkpoint files reached during a previous attempt.
 
         :param attempt: Attempt number whose checkpoint files are removed.
+        :param last_step: Highest checkpoint step reached in that attempt.
         """
         platform = getattr(self, "platform", None)
-        max_step = int(self.max_checkpoint_step or 0)
-        if platform is None or max_step <= 0 or not getattr(platform, "connected", False):
+        if platform is None or last_step <= 0 or not getattr(platform, "connected", False):
             return
-        for step in range(1, max_step + 1):
+        for step in range(1, last_step + 1):
             try:
                 platform.remove_checkpoint_file(
                     f"{self.name}_CHECKPOINT_{attempt}_{step}", warn_missing=False

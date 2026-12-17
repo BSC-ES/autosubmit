@@ -701,25 +701,58 @@ def test_apply_status_resets_attempt_state_for_rerunnable(new_status):
     assert job.id is None
 
 
-def test_begin_new_attempt_removes_previous_checkpoints():
-    """A new attempt removes the checkpoint files of the previous attempt."""
+def _make_local_platform(tmp_path):
+    platform = LocalPlatform(
+        expid="t001",
+        name="local",
+        config={"LOCAL_ROOT_DIR": str(tmp_path), "LOCAL_TMP_DIR": "tmp"},
+    )
+    platform.connected = True
+    platform.serial_platform = platform
+    return platform
+
+
+def _local_checkpoint_platform(tmp_path):
+    log_dir = tmp_path / "t001" / "tmp" / "LOG_t001"
+    log_dir.mkdir(parents=True)
+    return log_dir
+
+
+def test_begin_new_attempt_removes_only_reached_checkpoints(tmp_path):
+    """A new attempt removes only checkpoint files up to the reached step, not max_step."""
+    log_dir = _local_checkpoint_platform(tmp_path)
+    for step in range(1, 4):
+        (log_dir / f"parent_CHECKPOINT_1_{step}").touch()
     job = Job("parent", 1, Status.RUNNING, 0)
     job.checkpoint_attempt = 1
     job.current_checkpoint_step = 2
-    job.max_checkpoint_step = 2
-    platform = MagicMock()
-    platform.connected = True
-    platform.serial_platform = platform
-    job.platform = platform
+    job.max_checkpoint_step = 50
+    job.platform = _make_local_platform(tmp_path)
 
     job.begin_new_attempt()
 
     assert job.checkpoint_attempt == 2
     assert job.current_checkpoint_step == 0
-    assert platform.remove_checkpoint_file.call_args_list == [
-        call("parent_CHECKPOINT_1_1", warn_missing=False),
-        call("parent_CHECKPOINT_1_2", warn_missing=False),
-    ]
+    assert not (log_dir / "parent_CHECKPOINT_1_1").exists()
+    assert not (log_dir / "parent_CHECKPOINT_1_2").exists()
+    assert (log_dir / "parent_CHECKPOINT_1_3").exists()
+
+
+def test_begin_new_attempt_skips_checkpoint_removal_when_no_step_reached(tmp_path):
+    """A previous attempt that reached no checkpoint performs no remote deletes."""
+    log_dir = _local_checkpoint_platform(tmp_path)
+    orphan = log_dir / "parent_CHECKPOINT_1_1"
+    orphan.touch()
+    job = Job("parent", 1, Status.FAILED, 0)
+    job.checkpoint_attempt = 1
+    job.current_checkpoint_step = 0
+    job.max_checkpoint_step = 10
+    job.platform = _make_local_platform(tmp_path)
+
+    job.begin_new_attempt()
+
+    assert job.checkpoint_attempt == 2
+    assert orphan.exists()
 
 
 @pytest.mark.parametrize("persist", [True, False], ids=["persist", "dry-run"])
