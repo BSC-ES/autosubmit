@@ -3207,6 +3207,7 @@ class JobList:
                     job.name,
                     Status.VALUE_TO_KEY.get(status, ''),
                     job.current_checkpoint_step,
+                    job.can_retry,
                 )
             else:
                 self.dbmanager.reset_outgoing_edges_satisfied(job.name)
@@ -3294,7 +3295,7 @@ class JobList:
         :return: True if any checkpoint counter changed, False otherwise.
         """
         changed = False
-        pending: list[tuple[str, str, int]] = []
+        pending: list[tuple[str, str, int, bool]] = []
         for job in self.job_list:
             if job.status not in (Status.RUNNING, Status.FAILED):
                 continue
@@ -3306,7 +3307,7 @@ class JobList:
             # Reconcile every RUNNING parent early, even when its children are not loaded.
             # On a partial load the in-memory graph has no edge to them, but the DB does.
             if job.status == Status.RUNNING and persist and not self.disable_save:
-                pending.append((job.name, Status.VALUE_TO_KEY.get(job.status, ''), step))
+                pending.append((job.name, Status.VALUE_TO_KEY.get(job.status, ''), step, job.can_retry))
         if pending:
             self.dbmanager.update_outgoing_edges_satisfied_batch(pending)
         return changed
@@ -3333,6 +3334,7 @@ class JobList:
                 edge_info.get("accepted_statuses", DEFAULT_START_CONDITION),
                 edge_info.get("from_step", 0),
                 parent.current_checkpoint_step,
+                parent.can_retry,
             )
             (completed if satisfied else non_completed).append(parent)
 
@@ -3341,7 +3343,8 @@ class JobList:
     def _parents_satisfied(self, job: Job) -> bool:
         """Return whether every parent of a job satisfies its incoming edge condition.
 
-        Parents without a graph edge fall back to the default start condition.
+        Parents without a graph edge fall back to the default start condition. A parent
+        in ``FAILED`` still has to exhaust its retries before it can satisfy an edge.
 
         :param job: Job whose parents are evaluated.
         :return: True if the job has no parents or every parent edge is satisfied, False otherwise.
@@ -3355,6 +3358,7 @@ class JobList:
                 edge.get("accepted_statuses", DEFAULT_START_CONDITION),
                 edge.get("from_step", 0),
                 parent.current_checkpoint_step,
+                parent.can_retry,
             ):
                 return False
         return True
@@ -3450,7 +3454,7 @@ class JobList:
             # load the in-memory graph has no edge to them, but the DB edge must be updated or
             # the child stays blocked and is never scheduled after a resume.
             pending = [
-                (job.name, Status.VALUE_TO_KEY.get(job.status, ''), job.current_checkpoint_step)
+                (job.name, Status.VALUE_TO_KEY.get(job.status, ''), job.current_checkpoint_step, job.can_retry)
                 for job in self.job_list
                 if job.status in (Status.COMPLETED, Status.FAILED, Status.SKIPPED)
             ]
@@ -3491,10 +3495,7 @@ class JobList:
         """
         save = False
         for job in [job for job in self.get_failed() if not self.is_wrapper_still_running(job)]:
-            if as_conf.jobs_data[job.section].get("RETRIALS", None) is None:
-                retrials = int(as_conf.get_retrials())
-            else:
-                retrials = int(job.retrials)
+            retrials = int(job.retrials)
             # Vertical wrapper inner jobs were already retried internally by the wrapper.
             # They must not be retried externally after the wrapper finishes.
             if job.wrapper_type == "vertical" and job.fail_count > 0:
@@ -3584,12 +3585,22 @@ class JobList:
             parents_nodes = {}
             for parent_name in parents_edge_info.keys():
                 parent_job = self.graph.nodes[parent_name]["job"]
+                # TODO: packed parents are persisted by the wrapper path and the graph
+                # copy can be stale, so status and retry counters are reconciled from
+                # the database here. ``select_children_jobs`` in
+                # autosubmit/database/managers/job_list.py uses the opposite rule and
+                # lets non-None caller-supplied counters override the database. Unify
+                # both paths behind one source-of-truth rule, out of scope here.
                 if not self.disable_save and parent_job.id and int(parent_job.id) in self.job_package_map:
                     parent_data = self.dbmanager.load_job_by_name(parent_name)
                     if parent_data:
                         db_status = Status.KEY_TO_VALUE.get(parent_data.get('status'))
                         if db_status is not None:
                             parent_job.status = db_status
+                        for attribute in ('fail_count', 'retrials'):
+                            value = parent_data.get(attribute)
+                            if value is not None:
+                                setattr(parent_job, attribute, value)
                 parents_nodes[parent_name] = parent_job
             non_completed, completed = self._count_parents_status(parents_edge_info, parents_nodes)
             if len(non_completed) == 0 and len(completed) > 0:

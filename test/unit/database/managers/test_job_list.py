@@ -203,27 +203,37 @@ def test_select_job_names_by_sections(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "accepted_statuses,expect_child",
+    "parent_status,accepted_statuses,fail_count,retrials,expect_child",
     [
-        ("RUNNING", False),
-        ("RUNNING,SUCCEEDED", True),
-        ("COMPLETED", True),
-        ("SKIPPED", False),
+        ("COMPLETED", "RUNNING", 0, 0, False),
+        ("COMPLETED", "RUNNING,SUCCEEDED", 0, 0, True),
+        ("COMPLETED", "COMPLETED", 0, 0, True),
+        ("COMPLETED", "SKIPPED", 0, 0, False),
+        ("FAILED", "FAILED", 1, 2, False),
+        ("FAILED", "FAILED", 2, 2, True),
     ],
-    ids=["strict_running", "relaxed_running", "strict_completed", "strict_skipped"],
+    ids=[
+        "strict_running",
+        "relaxed_running",
+        "strict_completed",
+        "strict_skipped",
+        "retriable_failed",
+        "exhausted_failed",
+    ],
 )
 def test_select_children_jobs_honours_start_conditions(
-    tmp_path, accepted_statuses, expect_child
+    tmp_path, parent_status, accepted_statuses, fail_count, retrials, expect_child
 ):
-    """select_children_jobs uses the exact start condition of the edge."""
+    """select_children_jobs uses the exact start condition and parent retry finality."""
     with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
         mgr = JobsDbManager(schema="test_schema_children")
         mgr.create_table(JobsTable.name)
         mgr.create_table(ExperimentStructureTable.name)
         jobs_table = mgr.table_registry.get(JobsTable.name)
         mgr.upsert_many(jobs_table.name, [
-            {"name": "parent", "status": "COMPLETED", "fail_count": 0},
-            {"name": "child", "status": "WAITING", "fail_count": 0},
+            {"name": "parent", "status": parent_status, "fail_count": fail_count,
+             "retrials": retrials},
+            {"name": "child", "status": "WAITING", "fail_count": 0, "retrials": 0},
         ], ["name"])
         structure = mgr.table_registry.get(ExperimentStructureTable.name)
         mgr.insert_many(structure.name, [{
@@ -234,7 +244,7 @@ def test_select_children_jobs_honours_start_conditions(
             "is_satisfied": False,
         }])
 
-        result = mgr.select_children_jobs([{"name": "parent", "status": "COMPLETED"}])
+        result = mgr.select_children_jobs([{"name": "parent", "status": parent_status}])
         names = [
             job["name"] if isinstance(job, dict) else dict(job)["name"]
             for job in result
@@ -272,6 +282,51 @@ def test_select_children_jobs_prefers_in_memory_zero_step(tmp_path):
         ]
 
         assert "child" not in names
+
+
+@pytest.mark.parametrize(
+    "db_fail_count, db_retrials, memory_fail_count, memory_retrials, expect_child",
+    [
+        (1, 2, 2, 2, True),
+        (2, 2, 1, 2, False),
+    ],
+    ids=["memory-exhausted", "memory-retriable"],
+)
+def test_select_children_jobs_prefers_in_memory_retry_counters(
+    tmp_path, db_fail_count, db_retrials, memory_fail_count, memory_retrials, expect_child
+):
+    """In-memory retry counters override the database values for edge retry finality."""
+    with patch("autosubmit.config.basicconfig.BasicConfig.LOCAL_ROOT_DIR", str(tmp_path)):
+        mgr = JobsDbManager(schema="test_schema_children_retry_counters")
+        mgr.create_table(JobsTable.name)
+        mgr.create_table(ExperimentStructureTable.name)
+        jobs_table = mgr.table_registry.get(JobsTable.name)
+        mgr.upsert_many(jobs_table.name, [
+            {"name": "parent", "status": "FAILED", "fail_count": db_fail_count,
+             "retrials": db_retrials},
+            {"name": "child", "status": "WAITING", "fail_count": 0, "retrials": 0},
+        ], ["name"])
+        structure = mgr.table_registry.get(ExperimentStructureTable.name)
+        mgr.insert_many(structure.name, [{
+            "e_from": "parent",
+            "e_to": "child",
+            "accepted_statuses": "FAILED",
+            "from_step": 0,
+            "is_satisfied": False,
+        }])
+
+        result = mgr.select_children_jobs([{
+            "name": "parent",
+            "status": "FAILED",
+            "fail_count": memory_fail_count,
+            "retrials": memory_retrials,
+        }])
+        names = [
+            job["name"] if isinstance(job, dict) else dict(job)["name"]
+            for job in result
+        ]
+
+        assert ("child" in names) is expect_child
 
 
 def test_select_children_jobs_does_not_duplicate_loaded_child(tmp_path):
@@ -329,6 +384,9 @@ def test_outgoing_edges_satisfied_lifecycle():
     assert mgr.update_outgoing_edges_satisfied("parent", "FAILED", 0) is True
     assert _edge_flags(mgr, structure) == {"child1": True, "child2": False}
 
+    assert mgr.update_outgoing_edges_satisfied("parent", "FAILED", 0, True) is False
+    assert _edge_flags(mgr, structure) == {"child1": False, "child2": False}
+
     assert mgr.update_outgoing_edges_satisfied("parent", "COMPLETED", 0) is True
     assert _edge_flags(mgr, structure) == {"child1": False, "child2": True}
 
@@ -365,15 +423,23 @@ def test_update_outgoing_edges_satisfied_batch():
          "from_step": 2, "is_satisfied": True},
         {"e_from": "p2", "e_to": "c3", "accepted_statuses": "RUNNING",
          "from_step": 3, "is_satisfied": False},
+        {"e_from": "p3", "e_to": "c4", "accepted_statuses": "FAILED",
+         "from_step": 0, "is_satisfied": True},
     ])
 
-    mgr.update_outgoing_edges_satisfied_batch([("p1", "COMPLETED", 0), ("p2", "RUNNING", 2)])
+    mgr.update_outgoing_edges_satisfied_batch([
+        ("p1", "COMPLETED", 0, False),
+        ("p2", "RUNNING", 2, False),
+        ("p3", "FAILED", 0, True),
+    ])
 
     flags = {
         (row["e_from"], row["e_to"]): row["is_satisfied"]
         for row in (dict(raw) for raw in mgr.select_all_with_columns(structure.name))
     }
-    assert flags == {("p1", "c1"): True, ("p2", "c2"): True, ("p2", "c3"): False}
+    assert flags == {
+        ("p1", "c1"): True, ("p2", "c2"): True, ("p2", "c3"): False, ("p3", "c4"): False,
+    }
 
 
 def test_remaining_blocked_by_package(tmp_path):

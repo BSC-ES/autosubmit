@@ -32,6 +32,7 @@ __all__ = [
     "get_job_status",
     "increase_wallclock_by_chunk",
     "is_edge_satisfied",
+    "is_retriable_failure",
     "max_wallclock_seconds",
     "parse_output_number",
     "parse_start_conditions",
@@ -233,24 +234,45 @@ def parse_start_conditions(
     return _expand_start_conditions(_start_condition_tokens(value))
 
 
+def is_retriable_failure(
+    status: int | str,
+    fail_count: int | None,
+    retrials: int | None,
+) -> bool:
+    """Return whether a status is ``FAILED`` with retries still available.
+
+    Missing counters are treated as zero.
+
+    :param status: Status code or status name.
+    :param fail_count: Failed attempts already consumed by the job.
+    :param retrials: Configured retry budget of the job.
+    :return: ``True`` only for a ``FAILED`` status whose fail count is below its retrials.
+    """
+    return _status_name(status) == "FAILED" and int(fail_count or 0) < int(retrials or 0)
+
+
 def is_edge_satisfied(
     parent_status: int | str,
     accepted_statuses: int | str | Sequence[str | int] | None,
     from_step: int = 0,
     parent_checkpoint_step: int = 0,
+    parent_can_retry: bool = False,
 ) -> bool:
     """Return whether a parent satisfies the start condition of a dependency edge.
 
     ``STATUS`` is a set of exact statuses. When no condition is given, the edge waits for a
     successful ending (``COMPLETED`` or ``SKIPPED``). ``COMPLETED``, ``SKIPPED`` and ``FAILED``
     are distinct statuses. ``FROM_STEP`` applies to ``RUNNING`` and ``FAILED``, which use the
-    checkpoint step reached by the parent.
+    checkpoint step reached by the parent. A ``FAILED`` parent that still has retries left
+    (``parent_can_retry=True``) does not satisfy the edge, even when the condition accepts
+    ``FAILED``. ``FAILED`` only counts as a final failure once its retries are exhausted.
 
     :param parent_status: Current status of the parent job, as a ``Status`` code or its name.
     :param accepted_statuses: Accepted statuses, as names, codes, a comma or whitespace separated
         string or an ordered sequence of those.
     :param from_step: Internal step the parent must have reached, used with ``RUNNING`` and ``FAILED``.
     :param parent_checkpoint_step: Checkpoint step reached by the parent job.
+    :param parent_can_retry: Whether a ``FAILED`` parent still has retries remaining.
     :return: ``True`` if the parent satisfies the edge, ``False`` otherwise.
     :raise AutosubmitCritical: If the start condition is not valid.
     """
@@ -265,6 +287,8 @@ def is_edge_satisfied(
             7014,
         ) from error
     if parent not in accepted:
+        return False
+    if parent == "FAILED" and parent_can_retry:
         return False
     threshold = int(from_step or 0)
     if threshold == 0:

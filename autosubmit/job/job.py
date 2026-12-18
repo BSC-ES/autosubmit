@@ -48,6 +48,7 @@ from autosubmit.history.experiment_history import ExperimentHistory
 from autosubmit.job.job_common import (
     Status,
     increase_wallclock_by_chunk,
+    is_retriable_failure,
     wallclock_to_seconds,
 )
 from autosubmit.job.metrics_processor import UserMetricProcessor
@@ -1271,7 +1272,7 @@ class Job:
     @property
     def can_retry(self) -> bool:
         """Whether the job is FAILED and has remaining retries."""
-        return self.status == Status.FAILED and self.fail_count < self.retrials
+        return is_retriable_failure(self.status, self.fail_count, self.retrials)
 
     # Maybe should be renamed to the plural?
     def add_parent(self, *parents) -> None:

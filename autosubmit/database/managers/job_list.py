@@ -38,7 +38,12 @@ from autosubmit.database.models.tables import (
 )
 from autosubmit.database.schema_version import JOB_LIST_SCHEMA_VERSION
 from autosubmit.database.utils import batch_size_for, chunked
-from autosubmit.job.job_common import DEFAULT_START_CONDITION, Status, is_edge_satisfied
+from autosubmit.job.job_common import (
+    DEFAULT_START_CONDITION,
+    Status,
+    is_edge_satisfied,
+    is_retriable_failure,
+)
 from autosubmit.log.log import Log
 
 _LOG_EXCLUDE_KEYS = {
@@ -383,6 +388,10 @@ class JobsDbManager(DbManager):
             table.c.updated_log <= table.c.fail_count
         )
         return [dict(job) for job in self.select_where_with_columns(table, condition)]
+    # TODO: non-None caller-supplied counters override the database row here,
+    # while packed parents in ``JobList._update_waiting_and_delayed_jobs``
+    # (autosubmit/job/job_list.py) are reconciled from the database. Unify both
+    # paths behind one source-of-truth rule, out of scope here.
     def select_children_jobs(
             self,
             job_list: list[str | Any],
@@ -390,6 +399,12 @@ class JobsDbManager(DbManager):
     ) -> list[str | Any]:
         """
         Select child jobs from the database, optionally filtered by members.
+
+        A ``FAILED`` parent satisfies an edge that accepts ``FAILED`` only once its retries
+        are exhausted. The in-memory parent rows may provide ``name``, ``status``,
+        ``current_checkpoint_step``, ``fail_count`` and ``retrials``. Supplied ``name`` and
+        ``status`` values, and non-``None`` values for the other keys, take precedence over
+        the stored database values.
 
         :param job_list: List of jobs to find children for.
         :param members: Optional list of member identifiers to filter child jobs.
@@ -423,6 +438,8 @@ class JobsDbManager(DbManager):
                         experiment_structure_table.c.from_step,
                         jobs_table.c.status.label("parent_status"),
                         jobs_table.c.current_checkpoint_step.label("parent_checkpoint_step"),
+                        jobs_table.c.fail_count.label("parent_fail_count"),
+                        jobs_table.c.retrials.label("parent_retrials"),
                     ).select_from(
                         experiment_structure_table.join(
                             jobs_table,
@@ -441,19 +458,21 @@ class JobsDbManager(DbManager):
                 for child_name, edges in all_edges.items():
                     blocked = False
                     for e in edges:
-                        parent_status = e.parent_status
-                        parent_checkpoint_step = e.parent_checkpoint_step or 0
-                        p_job = by_name.get(e.e_from)
-                        if p_job is not None:
-                            parent_status = p_job.get('status', parent_status)
-                            in_memory_step = p_job.get('current_checkpoint_step')
-                            if in_memory_step is not None:
-                                parent_checkpoint_step = in_memory_step
+                        p_job = by_name.get(e.e_from) or {}
+                        in_memory = {key: value for key, value in p_job.items() if value is not None}
+                        parent_status = p_job.get('status', e.parent_status)
+                        parent_checkpoint_step = in_memory.get('current_checkpoint_step', e.parent_checkpoint_step) or 0
+                        parent_fail_count = in_memory.get('fail_count', e.parent_fail_count) or 0
+                        parent_retrials = in_memory.get('retrials', e.parent_retrials) or 0
+                        parent_can_retry = is_retriable_failure(
+                            parent_status, parent_fail_count, parent_retrials
+                        )
                         if not is_edge_satisfied(
                             parent_status=parent_status,
                             accepted_statuses=e.accepted_statuses or DEFAULT_START_CONDITION,
                             from_step=e.from_step,
                             parent_checkpoint_step=parent_checkpoint_step,
+                            parent_can_retry=parent_can_retry,
                         ):
                             blocked = True
                             break
@@ -493,21 +512,29 @@ class JobsDbManager(DbManager):
         pkeys = ['e_from', 'e_to']
         self.upsert_many(table.name, graph, pkeys, exclude_cols=["is_satisfied"])
 
-    def update_outgoing_edges_satisfied(self, job_name: str, job_status: str, checkpoint_step: int = 0) -> bool:
+    def update_outgoing_edges_satisfied(
+            self,
+            job_name: str,
+            job_status: str,
+            checkpoint_step: int = 0,
+            parent_can_retry: bool = False,
+    ) -> bool:
         """Recompute and store the satisfaction state of the outgoing edges of a job.
 
         The checkpoint step belongs to the parent job, the one that runs ``%AS_CHECKPOINT%``.
         Each outgoing edge is evaluated with its own ``from_step`` and the same parent step.
-        An edge can go back to not satisfied when its parent leaves a final status.
+        An edge can go back to not satisfied when its parent leaves a final status, and a
+        ``FAILED`` parent with retries left does not satisfy any outgoing edge.
 
         :param job_name: Name of the parent job.
         :param job_status: String representation of the parent job's status.
         :param checkpoint_step: Checkpoint step reached by the parent job.
+        :param parent_can_retry: Whether a ``FAILED`` parent still has retries left.
         :return: True if at least one edge is satisfied.
         """
         structure_table: Table = self.table_registry.get(ExperimentStructureTable.name)
         self.create_table(structure_table.name)
-        parent_state = {job_name: (job_status, int(checkpoint_step or 0))}
+        parent_state = {job_name: (job_status, int(checkpoint_step or 0), bool(parent_can_retry))}
 
         with self._get_engine(structure_table.name).begin() as conn:
             rows = conn.execute(
@@ -526,17 +553,21 @@ class JobsDbManager(DbManager):
 
     def update_outgoing_edges_satisfied_batch(
             self,
-            states: list[tuple[str, str, int]],
+            states: list[tuple[str, str, int, bool]],
     ) -> None:
         """Recompute and store the satisfaction of the outgoing edges of many parents.
 
         Uses one ``SELECT`` per dialect-sized chunk (see :mod:`autosubmit.database.utils`) and
         one ``executemany`` for the edges whose flag changed, so reconciling thousands of
-        parents does not open one transaction per parent.
+        parents does not open one transaction per parent. A ``FAILED`` parent with retries
+        left does not satisfy any outgoing edge.
 
-        :param states: ``(job_name, job_status, checkpoint_step)`` per parent.
+        :param states: ``(job_name, job_status, checkpoint_step, parent_can_retry)`` per parent.
         """
-        parent_state = {name: (status, int(step or 0)) for name, status, step in states}
+        parent_state = {
+            name: (status, int(step or 0), bool(parent_can_retry))
+            for name, status, step, parent_can_retry in states
+        }
         if not parent_state:
             return
         structure_table: Table = self.table_registry.get(ExperimentStructureTable.name)
@@ -561,25 +592,26 @@ class JobsDbManager(DbManager):
             conn: Connection,
             structure_table: Table,
             rows: list,
-            parent_state: dict[str, tuple[str, int]],
+            parent_state: dict[str, tuple[str, int, bool]],
     ) -> set[str]:
         """Store the edges whose satisfaction differs from the computed one.
 
         :param conn: Open connection, reused for the bulk update.
         :param structure_table: Edge table.
         :param rows: Edge rows with ``e_from``, ``e_to``, ``accepted_statuses``, ``from_step`` and ``is_satisfied``.
-        :param parent_state: ``job_name -> (job_status, checkpoint_step)`` for the parents in ``rows``.
+        :param parent_state: ``job_name -> (job_status, checkpoint_step, parent_can_retry)`` for the parents in ``rows``.
         :return: Names of the parents with at least one satisfied edge.
         """
         changes = []
         satisfied_parents: set[str] = set()
         for row in rows:
-            parent_status, checkpoint_step = parent_state[row.e_from]
+            parent_status, checkpoint_step, parent_can_retry = parent_state[row.e_from]
             satisfied = is_edge_satisfied(
                 parent_status=parent_status,
                 accepted_statuses=row.accepted_statuses or DEFAULT_START_CONDITION,
                 from_step=row.from_step or 0,
                 parent_checkpoint_step=checkpoint_step,
+                parent_can_retry=parent_can_retry,
             )
             if satisfied:
                 satisfied_parents.add(row.e_from)
