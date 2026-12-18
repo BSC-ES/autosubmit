@@ -20,7 +20,6 @@ import hashlib
 import locale
 import logging
 import os
-import random
 import re
 import select
 import sys
@@ -92,6 +91,21 @@ def _create_ssh_client() -> paramiko.SSHClient:
     ssh = paramiko.SSHClient()
     ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
     return ssh
+
+
+def _split_hosts(host: str | None) -> list[str]:
+    """Split a ``HOST`` value into its comma-separated entries.
+
+    >>> _split_hosts("login1, login2,")
+    ['login1', 'login2']
+    >>> _split_hosts("login1")
+    ['login1']
+
+    :param host: The ``HOST`` value of a platform.
+    :return: The entries, stripped of whitespace, without empty ones. ``[host]`` if none remain.
+    """
+    hosts = [entry.strip() for entry in (host or "").split(",") if entry.strip()]
+    return hosts or [host or ""]
 
 
 # noinspection PyMethodParameters
@@ -364,12 +378,10 @@ class ParamikoPlatform(Platform):
         This is where the first connection to a remote platform normally starts in an Autosubmit
         experiment execution (name is misleading).
 
-        It will try to connect to the remote platform, retrying 2 times (first counts).
-        This value (2 times) is hard-coded for now.
+        It will try to connect to the remote platform, making ``max(2, number of hosts)`` attempts.
 
-        If the connection fails, it will log that it will try a different host and continue up to the maximum
-        number of retries. (The different host, however, is a random shuffle that includes the host that
-        failed.)
+        If ``HOST`` lists several hosts, every host is tried once, in the order given. A single host is
+        tried twice.
 
         If it is not able to connect even with the retries, it will log and raise a critical exception,
         stopping the execution.
@@ -382,29 +394,30 @@ class ParamikoPlatform(Platform):
         with suppress(Exception):
             self.reset()
         # TODO: Configure this https://github.com/BSC-ES/autosubmit/issues/986
-        retries = 2
+        hosts = _split_hosts(self.host)
+        # Try every host at least once, in the order given, and make at least
+        # two attempts so that a single host is retried once.
+        retries = max(2, len(hosts))
+        last_error: Exception | None = None
         for retry in range(retries):
+            host = hosts[retry % len(hosts)]
             try:
                 self.connect(
                     as_conf,
                     reconnect=(retry > 0),
                     log_recovery_process=log_recovery_process,
+                    host_index=retry,
                 )
                 if self.connected:
                     break
             except Exception as e:
+                last_error = e
                 Log.warning(
                     f"Failed to open SSH connection (retry #{retry + 1} of {retries}): {str(e)}"
                 )
-                if "," in self.host:
-                    # TODO: This is confusing, here we say we will test another host, but we never test it here.
-                    #       In the for loop below, in ``self.connect`` reads that (why don't we pass the host
-                    #       directly?). Further to that, here we say we will test another host but at least that
-                    #       code appears to do a random pick of the list of hosts, so it could use the exact same
-                    #       host? It does a `[1:]`, so on the first retry it won't happen, but what
-                    #       about the subsequent ones? https://github.com/BSC-ES/autosubmit/issues/2595
-                    Log.printlog(f"Connection Failed to {self.host.split(',')[0]}, "
-                                 f"will test another host: {str(e)}", 6002)
+                if len(hosts) > 1 and retry + 1 < retries:
+                    Log.printlog(f"Connection failed to {host}, "
+                                 f"will test {hosts[(retry + 1) % len(hosts)]}: {str(e)}", 6002)
 
         if not self.connected:
             trace = (
@@ -414,6 +427,8 @@ class ParamikoPlatform(Platform):
                 " on HOST parameter is available(try to connect via ssh on a terminal)\n Also you can put"
                 " more than one host using a comma as separator"
             )
+            if last_error is not None:
+                trace += f"\n Last error: {last_error}"
             error_message = "Experiment cannot continue due to unexpected behaviour, Autosubmit will stop."
             raise AutosubmitError(error_message, 6003, trace)
 
@@ -484,12 +499,18 @@ class ParamikoPlatform(Platform):
             as_conf: "AutosubmitConfig | None",
             reconnect: bool = False,
             log_recovery_process: bool = False,
+            host_index: int | None = None,
     ) -> None:
         """Establishes an SSH connection to the host.
 
+        When ``HOST`` is a comma-separated list, each entry is resolved against
+        the SSH config on its own, and only one of them is used per call.
+
         :param as_conf: The Autosubmit configuration object.
         :param reconnect: Indicates whether to attempt reconnection if the initial connection fails.
+            Without ``host_index``, ``True`` selects the second host of the list and ``False`` the first.
         :param log_recovery_process: Specifies if the call is made from the log retrieval process.
+        :param host_index: Index of the ``HOST`` entry to connect to. Wraps around the list.
         """
         try:
             self._init_local_x11_display()
@@ -519,16 +540,12 @@ class ParamikoPlatform(Platform):
 
             self._ssh = _create_ssh_client()
 
-            self._host_config = self._ssh_config.lookup(self.host)
-            if self._host_config is not None and "," in self._host_config["hostname"]:
-                if reconnect:
-                    self._host_config["hostname"] = random.choice(
-                        self._host_config["hostname"].split(",")[1:]
-                    )
-                else:
-                    self._host_config["hostname"] = self._host_config["hostname"].split(
-                        ","
-                    )[0]
+            hosts = _split_hosts(self.host)
+            if host_index is None:
+                host_index = 1 if reconnect else 0
+            # Look up each entry on its own, so that ``Host`` blocks in the SSH
+            # config match aliases listed in a comma-separated ``HOST`` value.
+            self._host_config = self._ssh_config.lookup(hosts[host_index % len(hosts)])
             if "identityfile" in self._host_config:
                 self._host_config_id = self._host_config["identityfile"]
             port = int(self._host_config.get("port", 22))
