@@ -20,7 +20,7 @@ import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import and_, bindparam, exists, func, not_, or_, select, update
+from sqlalchemy import and_, bindparam, exists, func, or_, select, update
 from sqlalchemy.engine import Connection
 from sqlalchemy.exc import IntegrityError
 
@@ -187,6 +187,10 @@ class JobsDbManager(DbManager):
     ) -> set[str]:
         """Return job names from DB filtered by section, status and exclusion.
 
+        The sections are deduplicated and queried in chunks so the bound
+        parameters stay below the dialect limit. ``exclude_names`` is
+        subtracted in Python.
+
         :param sections: List of section names to filter by.
         :param exclude_names: Optional set of job names to exclude.
         :param exclude_completed: Whether to exclude COMPLETED jobs.
@@ -195,17 +199,29 @@ class JobsDbManager(DbManager):
         """
         table: Table = self.table_registry.get(JobsTable.name)
         self.create_table(table.name)
-        conditions = [table.c.section.in_(sections)]
+        unique_sections = list(dict.fromkeys(sections))
+        if not unique_sections:
+            return set()
+        reserved = int(exclude_completed) + int(status_filter is not None)
+        engine = self._get_engine(table.name)
+        names: set[str] = set()
+        with engine.connect() as conn:
+            batch_size = max(1, batch_size_for(1, conn.dialect.name) - reserved)
+            for chunk in chunked(unique_sections, batch_size):
+                conditions = [table.c.section.in_(chunk)]
+                if exclude_completed:
+                    conditions.append(table.c.status != 'COMPLETED')
+                if status_filter is not None:
+                    conditions.append(table.c.status == status_filter)
+                rows = conn.execute(
+                    select(table.c.name)
+                    .select_from(table)
+                    .where(and_(*conditions))
+                )
+                names.update(row[0] for row in rows.fetchall())
         if exclude_names:
-            conditions.append(not_(table.c.name.in_(exclude_names)))
-        if exclude_completed:
-            conditions.append(table.c.status != 'COMPLETED')
-        if status_filter is not None:
-            conditions.append(table.c.status == status_filter)
-        condition = and_(*conditions)
-        with self._get_engine(table.name).connect() as conn:
-            rows = conn.execute(select(table.c.name).select_from(table).where(condition))
-            return {row[0] for row in rows.fetchall()}
+            names -= exclude_names
+        return names
 
     def count_non_completed_parents_not_in_memory(
             self, remaining_names: set[str], loaded_names: set[str]) -> int:
@@ -219,24 +235,30 @@ class JobsDbManager(DbManager):
         structure_table: Table = self.table_registry.get(ExperimentStructureTable.name)
         self.create_table(jobs_table.name)
         self.create_table(structure_table.name)
+        if not remaining_names:
+            return 0
+        count = 0
         with self._get_engine(jobs_table.name).connect() as conn:
-            row = conn.execute(
-                select(func.count())
-                .select_from(
-                    structure_table.join(
-                        jobs_table,
-                        structure_table.c.e_from == jobs_table.c.name
+            # Reserve one parameter for the status literal in the WHERE clause.
+            batch_size = max(1, batch_size_for(1, conn.dialect.name) - 1)
+            for chunk in chunked(list(remaining_names), batch_size):
+                rows = conn.execute(
+                    select(structure_table.c.e_from)
+                    .select_from(
+                        structure_table.join(
+                            jobs_table,
+                            structure_table.c.e_from == jobs_table.c.name
+                        )
+                    )
+                    .where(
+                        and_(
+                            structure_table.c.e_to.in_(chunk),
+                            jobs_table.c.status != 'COMPLETED'
+                        )
                     )
                 )
-                .where(
-                    and_(
-                        structure_table.c.e_to.in_(remaining_names),
-                        jobs_table.c.status != 'COMPLETED',
-                        not_(structure_table.c.e_from.in_(loaded_names))
-                    )
-                )
-            )
-            return row.scalar()
+                count += sum(1 for row in rows if row[0] not in loaded_names)
+        return count
 
     def remaining_blocked_by_package(
             self, remaining_names: set[str], package_names: set[str]) -> bool:
@@ -254,24 +276,30 @@ class JobsDbManager(DbManager):
         self.create_table(jobs_table.name)
         self.create_table(structure_table.name)
         allowed_names = package_names | remaining_names
+        if not remaining_names:
+            return True
         with self._get_engine(jobs_table.name).connect() as conn:
-            row = conn.execute(
-                select(func.count())
-                .select_from(
-                    structure_table.join(
-                        jobs_table,
-                        structure_table.c.e_from == jobs_table.c.name
+            # Reserve one parameter for the status literal in the WHERE clause.
+            batch_size = max(1, batch_size_for(1, conn.dialect.name) - 1)
+            for chunk in chunked(list(remaining_names), batch_size):
+                rows = conn.execute(
+                    select(structure_table.c.e_from)
+                    .select_from(
+                        structure_table.join(
+                            jobs_table,
+                            structure_table.c.e_from == jobs_table.c.name
+                        )
+                    )
+                    .where(
+                        and_(
+                            structure_table.c.e_to.in_(chunk),
+                            jobs_table.c.status != 'COMPLETED'
+                        )
                     )
                 )
-                .where(
-                    and_(
-                        structure_table.c.e_to.in_(remaining_names),
-                        jobs_table.c.status != 'COMPLETED',
-                        not_(structure_table.c.e_from.in_(allowed_names))
-                    )
-                )
-            )
-            return row.scalar() == 0
+                if any(row[0] not in allowed_names for row in rows):
+                    return False
+        return True
 
     def select_all_jobs(self) -> list[dict[str, Any]]:
         """
@@ -299,50 +327,95 @@ class JobsDbManager(DbManager):
     ) -> list[tuple[tuple[str, Any], ...]]:
         """Return non-completed jobs in sections whose cross-section parents are all COMPLETED.
 
-        Uses a single SQL query with NOT EXISTS to find jobs whose
-        parents from other sections all have ``is_satisfied`` set to true.
+        The sections are deduplicated and queried in chunks with a LEFT OUTER
+        JOIN over the job edges so the bound parameters stay below the dialect
+        limit. A job is blocked only when an edge to a parent in another
+        section has ``is_satisfied`` false and the parent is not COMPLETED.
+        ``already_loaded_names`` is filtered in Python.
 
         :param sections: List of section names to search.
         :param already_loaded_names: Set of job names already in memory.
         :return: List of hashable tuples for loadable jobs.
         """
+        # TODO: refactor in smaller pieces
         jobs_table: Table = self.table_registry.get(JobsTable.name)
         structure_table: Table = self.table_registry.get(ExperimentStructureTable.name)
         parent_alias = jobs_table.alias('p')
         self.create_table(jobs_table.name)
         self.create_table(structure_table.name)
 
-        condition = and_(
-            jobs_table.c.section.in_(sections),
-            jobs_table.c.status != 'COMPLETED',
-            ~jobs_table.c.name.in_(already_loaded_names),
-            ~exists(
-                select(structure_table.c.e_to)
-                .select_from(
-                    structure_table.join(
-                        parent_alias,
-                        parent_alias.c.name == structure_table.c.e_from
-                    )
-                )
-                .where(and_(
-                    structure_table.c.e_to == jobs_table.c.name,
-                    parent_alias.c.section.notin_(sections),
-                    structure_table.c.is_satisfied.is_(False),
-                    parent_alias.c.status != 'COMPLETED'
-                ))
-            )
-        )
+        unique_sections = list(dict.fromkeys(sections))
+        if not unique_sections:
+            return []
 
-        with self._get_engine(jobs_table.name).begin() as conn:
-            rows = conn.execute(select(jobs_table).where(condition)).fetchall()
-            columns = jobs_table.c.keys()
-            return [tuple(zip(columns, row)) for row in rows]
+        engine = self._get_engine(jobs_table.name)
+        section_set = set(unique_sections)
+        columns = jobs_table.c.keys()
+        name_index = columns.index('name')
+        job_columns = [jobs_table.c[column] for column in columns]
+        candidates: dict[str, tuple[tuple[str, Any], ...]] = {}
+        blocked_names: set[str] = set()
+        with engine.begin() as conn:
+            batch_size = max(1, batch_size_for(1, engine.dialect.name) - 1)
+            for chunk in chunked(unique_sections, batch_size):
+                rows = conn.execute(
+                    select(
+                        *job_columns,
+                        structure_table.c.is_satisfied.label('parent_is_satisfied'),
+                        parent_alias.c.section.label('parent_section'),
+                        parent_alias.c.status.label('parent_status'),
+                    )
+                    .select_from(
+                        jobs_table.outerjoin(
+                            structure_table,
+                            structure_table.c.e_to == jobs_table.c.name,
+                        ).outerjoin(
+                            parent_alias,
+                            parent_alias.c.name == structure_table.c.e_from,
+                        )
+                    )
+                    .where(and_(
+                        jobs_table.c.section.in_(chunk),
+                        jobs_table.c.status != 'COMPLETED',
+                    ))
+                ).fetchall()
+                for row in rows:
+                    job_values = row[:len(columns)]
+                    name = job_values[name_index]
+                    if name in already_loaded_names:
+                        continue
+                    if name not in candidates:
+                        candidates[name] = tuple(zip(columns, job_values))
+                    is_blocked = (
+                        row.parent_is_satisfied is False
+                        and row.parent_section is not None
+                        and row.parent_section not in section_set
+                        and row.parent_status is not None
+                        and row.parent_status != 'COMPLETED'
+                    )
+                    if is_blocked:
+                        blocked_names.add(name)
+        return [
+            candidate
+            for name, candidate in candidates.items()
+            if name not in blocked_names
+        ]
 
     def select_active_jobs(
             self,
             include_failed: bool = False,
             members: list[Any] | None = None
     ) -> list[str | Any]:
+        """Return active jobs, optionally filtered by members.
+
+        Member filtering happens in Python so large member lists are not bound
+        as SQL parameters. Jobs with a ``None`` member are kept when ``members``
+        is given.
+
+        :param include_failed: Whether to include FAILED jobs.
+        :param members: Optional list of member identifiers to filter jobs.
+        :return: List of active jobs as tuples of column-value pairs.
+        """
         table: Table = self.table_registry.get(JobsTable.name)
         structure_table: Table = self.table_registry.get(ExperimentStructureTable.name)
         self.create_table(table.name)
@@ -363,15 +436,17 @@ class JobsDbManager(DbManager):
                 )
             )
         )
-        if members is not None:
-            condition = and_(
-                condition,
-                or_(table.c.member.in_(members), table.c.member.is_(None))
-            )
 
         with self._get_engine(table.name).begin() as conn:
             rows = conn.execute(select(table).where(condition)).fetchall()
             columns = table.c.keys()
+            if members is not None:
+                allowed_members = set(members)
+                member_index = columns.index('member')
+                rows = [
+                    row for row in rows
+                    if row[member_index] is None or row[member_index] in allowed_members
+                ]
             return [tuple(zip(columns, row)) for row in rows]
 
     def select_finished_jobs_needing_log_recovery(self) -> list[dict[str, Any]]:
@@ -391,6 +466,10 @@ class JobsDbManager(DbManager):
         """
         Select child jobs from the database, optionally filtered by members.
 
+        The child-edge lookup chunks ``e_to`` with the dialect batch size, and
+        member filtering happens in Python so large member lists are not bound
+        as SQL parameters.
+
         :param job_list: List of jobs to find children for.
         :param members: Optional list of member identifiers to filter child jobs.
         :return: List of child jobs.
@@ -405,8 +484,8 @@ class JobsDbManager(DbManager):
         job_list_tmp = [dict(job) for job in job_list]
         by_name = {job['name']: job for job in job_list_tmp}
         # TODO(performance): this issues one SELECT per in-memory job to collect its
-        # children. Batch it with ``e_from IN (...)`` and chunk both this query and the
-        # ``e_to IN (...)`` query below with the dialect batch size in a follow-up PR.
+        # children. Batch it with ``e_from IN (...)`` and chunk it with the dialect
+        # batch size in a follow-up PR.
         for job in job_list_tmp:
             child_rows = [dict(child) for child in
                           self.select_where_with_columns(experiment_structure_table, {'e_from': job['name']})]
@@ -415,27 +494,28 @@ class JobsDbManager(DbManager):
 
         if children_names:
             with self._get_engine(experiment_structure_table.name).begin() as conn:
-                rows = conn.execute(
-                    select(
-                        experiment_structure_table.c.e_from,
-                        experiment_structure_table.c.e_to,
-                        experiment_structure_table.c.accepted_statuses,
-                        experiment_structure_table.c.from_step,
-                        jobs_table.c.status.label("parent_status"),
-                        jobs_table.c.current_checkpoint_step.label("parent_checkpoint_step"),
-                    ).select_from(
-                        experiment_structure_table.join(
-                            jobs_table,
-                            experiment_structure_table.c.e_from == jobs_table.c.name
-                        )
-                    ).where(
-                        experiment_structure_table.c.e_to.in_(children_names)
-                    )
-                )
-
                 all_edges: dict[str, list] = {}
-                for row in rows:
-                    all_edges.setdefault(row.e_to, []).append(row)
+                batch_size = batch_size_for(1, conn.dialect.name)
+                for chunk in chunked(list(children_names), batch_size):
+                    rows = conn.execute(
+                        select(
+                            experiment_structure_table.c.e_from,
+                            experiment_structure_table.c.e_to,
+                            experiment_structure_table.c.accepted_statuses,
+                            experiment_structure_table.c.from_step,
+                            jobs_table.c.status.label("parent_status"),
+                            jobs_table.c.current_checkpoint_step.label("parent_checkpoint_step"),
+                        ).select_from(
+                            experiment_structure_table.join(
+                                jobs_table,
+                                experiment_structure_table.c.e_from == jobs_table.c.name
+                            )
+                        ).where(
+                            experiment_structure_table.c.e_to.in_(chunk)
+                        )
+                    )
+                    for row in rows:
+                        all_edges.setdefault(row.e_to, []).append(row)
 
                 keep = set()
                 for child_name, edges in all_edges.items():
@@ -462,18 +542,15 @@ class JobsDbManager(DbManager):
 
                 children_names = keep
 
+        allowed_members = set(members) if members is not None else None
         for child_name in children_names:
             if child_name not in by_name:
-                where = {'name': child_name}
-                if members is not None:
-                    from sqlalchemy import and_
-                    condition = and_(
-                        jobs_table.c.name == child_name,
-                        or_(jobs_table.c.member.in_(members), jobs_table.c.member.is_(None))
-                    )
-                    matches = self.select_where_with_columns(jobs_table, condition)
-                else:
-                    matches = self.select_where_with_columns(jobs_table, where)
+                matches = self.select_where_with_columns(jobs_table, {'name': child_name})
+                if allowed_members is not None:
+                    matches = [
+                        match for match in matches
+                        if dict(match)['member'] is None or dict(match)['member'] in allowed_members
+                    ]
                 if matches:
                     child = matches[0]
                     job_list.append(child)
