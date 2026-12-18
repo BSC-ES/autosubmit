@@ -25,6 +25,7 @@ from autosubmit.job.job_packages import (
     JobPackageVertical,
 )
 from autosubmit.platforms.execution_mode import ExecutionMode
+from autosubmit.platforms.locplatform import LocalPlatform
 from autosubmit.platforms.platform_type import PlatformType
 
 
@@ -279,30 +280,49 @@ def test_generate_scripts_clean_behaviour(mocker, only_generate, expect_clean_ca
 
 
 
-def test_deletes_files_only_for_jobs_with_zero_fail_count(mocker):
-    """Test only jobs with fail_count==0 are passed to delete methods."""
-    platform = mocker.MagicMock()
-    platform.name = "fake"
-    platform.TYPE = PlatformType.PS
-    platform.EXECUTION_MODE = ExecutionMode.DIRECT
+def test_deletes_previous_files_only_for_jobs_with_zero_fail_count(tmp_path):
+    """First-attempt jobs lose stale run/STAT/CHECKPOINT files; retried jobs keep theirs."""
+    platform = LocalPlatform(
+        expid="t001",
+        name="local",
+        config={"LOCAL_ROOT_DIR": str(tmp_path), "LOCAL_TMP_DIR": "tmp"},
+    )
+    platform.remote_log_dir = tmp_path / "t001" / "tmp" / "LOG_t001"
+    platform.remote_log_dir.mkdir(parents=True)
+
+    first_attempt_files = {
+        "job1_COMPLETED",
+        "job1_FAILED",
+        "job1_STAT_0",
+        "job1_STAT_1",
+        "job1_CHECKPOINT_1_1",
+        "job1_CHECKPOINT_2_2",
+    }
+    retried_files = {
+        "job2_COMPLETED",
+        "job2_FAILED",
+        "job2_STAT_3",
+        "job2_CHECKPOINT_3_1",
+    }
+    for filename in first_attempt_files | retried_files:
+        (platform.remote_log_dir / filename).touch()
 
     job1 = Job(name="job1", job_id=1, status=Status.READY, priority=0)
     job1._platform = platform
     job1.platform = platform
     job1.fail_count = 0
-    job1.wallclock = '00:10:00'
-
+    job1.wallclock = "00:10:00"
     job2 = Job(name="job2", job_id=2, status=Status.READY, priority=0)
     job2._platform = platform
     job2.platform = platform
     job2.fail_count = 3
-    job2.wallclock = '00:10:00'
+    job2.wallclock = "00:10:00"
 
     package = JobPackageSimple([job1, job2])
     package._delete_previous_run_files()
 
-    platform.delete_previous_run_files_by_job_names.assert_called_once_with(["job1"])
-    platform.delete_previous_stat_files_by_job_names.assert_called_once_with(["job1"])
+    assert {name for name in first_attempt_files if (platform.remote_log_dir / name).exists()} == set()
+    assert {name for name in retried_files if (platform.remote_log_dir / name).exists()} == retried_files
 
 
 

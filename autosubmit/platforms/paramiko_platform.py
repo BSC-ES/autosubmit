@@ -1078,6 +1078,21 @@ class ParamikoPlatform(Platform):
             stat_cmd = f"find {self.remote_log_dir} -maxdepth 1 \\( {stat_name_str} \\) -type f -delete"
             self.send_command(stat_cmd)
 
+    def delete_previous_checkpoint_files_by_job_names(self, job_names: list[str]) -> None:
+        """Deletes all previous CHECKPOINT files for the given job names.
+
+        Removes ``{name}_CHECKPOINT_*`` files from the remote log directory for each job name
+        provided, across all attempts and steps.
+
+        :param job_names: List of job names whose CHECKPOINT files should be deleted.
+        """
+        if job_names and self.expid in str(self.remote_log_dir):  # Ensure we are in the right experiment
+            checkpoint_name_str = " -o ".join(
+                [f"-name '{name}_CHECKPOINT_*'" for name in job_names]
+            )
+            checkpoint_cmd = f"find {self.remote_log_dir} -maxdepth 1 \\( {checkpoint_name_str} \\) -type f -delete"
+            self.send_command(checkpoint_cmd)
+
     @staticmethod
     def _resolve_status(last_line: str) -> int:
         """Resolves the job status based on the last line of the STAT file.
@@ -2110,6 +2125,7 @@ class ParamikoPlatform(Platform):
             wrapper_failed: bool = False,
             sleeptime: int = 5,
             max_retries: int = 3,
+            warn_missing: bool = True,
     ):
         """Checks if a file exists on the FTP server.
 
@@ -2117,6 +2133,7 @@ class ParamikoPlatform(Platform):
         :param wrapper_failed: Whether the wrapper has failed. Defaults to False.
         :param sleeptime: Time to sleep between retries in seconds. Defaults to 5.
         :param max_retries: Maximum number of retries. Defaults to 3.
+        :param warn_missing: Whether to log a warning when the file is missing.
         :return: True if the file exists, False otherwise
         """
 
@@ -2142,7 +2159,7 @@ class ParamikoPlatform(Platform):
                     retries = retries + 1
                 else:
                     raise
-        if not file_exist:
+        if not file_exist and warn_missing:
             Log.warning(f"File {src} couldn't be found")
         return file_exist
 

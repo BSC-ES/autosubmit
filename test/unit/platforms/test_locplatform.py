@@ -39,6 +39,55 @@ def test_local_platform_copy():
 
 
 @pytest.mark.parametrize(
+    "log_entry,tmp_entry,expected",
+    [
+        ("file", None, True),
+        (None, "file", True),
+        (None, None, True),
+        ("file", "file", True),
+        ("dir", None, False),
+        ("dir", "file", False),
+    ],
+    ids=[
+        "log-file",
+        "tmp-file",
+        "missing",
+        "both-files",
+        "unremovable-log-dir",
+        "unremovable-log-dir-tmp-file",
+    ],
+)
+def test_delete_file(local_platform, log_entry, tmp_entry, expected):
+    """delete_file removes both candidate paths and reports whether any path remains."""
+    paths = [
+        local_platform.tmp_path / f"LOG_{local_platform.expid}" / "job.out",
+        local_platform.tmp_path / "job.out",
+    ]
+    for path, entry in zip(paths, (log_entry, tmp_entry)):
+        if entry == "file":
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("log")
+        elif entry == "dir":
+            path.mkdir(parents=True)
+
+    assert local_platform.delete_file("job.out") is expected
+
+    assert paths[0].exists() is (log_entry == "dir")
+    assert paths[1].exists() is (tmp_entry == "dir")
+
+
+def test_delete_file_unlink_error_reports_remaining(local_platform, mocker):
+    """A failed unlink reports False even when the path does not stat."""
+    path = local_platform.tmp_path / f"LOG_{local_platform.expid}" / "job.out"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to("missing-target")
+    mocker.patch.object(Path, "unlink", side_effect=PermissionError("denied"))
+
+    assert local_platform.delete_file("job.out") is False
+    assert path.is_symlink()
+
+
+@pytest.mark.parametrize(
     'stats_file_exists,job_fail_count,remote_file_exists',
     [
         (True, 0, True),
