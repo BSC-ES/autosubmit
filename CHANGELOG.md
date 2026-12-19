@@ -14,6 +14,7 @@ several bug fixes and enhancements to improve the overall user experience.
 
 **Bug fixes:**
 
+- Reject trailing text in wallclock values instead of using a partially parsed time #3417
 - Fix `autosubmit.lock` not being deleted after `create` and `run`; `archive` and `delete` now acquire it too #3033 #3055
 - Fix multi-member PJM job lookup output parsing #3255 (thanks @1cbyc)
 - Remove the unrelated `--filter_status` option from `autosubmit expid` #3241 (thanks @1cbyc)
