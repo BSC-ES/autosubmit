@@ -529,15 +529,24 @@ def test_create_txt_output_writes_status_file(autosubmit_exp):
     )
 
 
-def test_prepare_run_returns_tuple(autosubmit_exp):
+@pytest.mark.parametrize("start_after", [None, "a000"])
+def test_prepare_run_returns_tuple(autosubmit_exp, mocker, start_after):
     """Test that ``prepare_run`` returns the expected tuple."""
     exp = autosubmit_exp(include_jobs=True)
+    system = mocker.patch("autosubmit.workflow.manage.os.system")
+    warning = mocker.spy(Log, "warning")
 
     result = _prepare_run(
         exp.expid,
+        start_after=start_after,
         check_scripts=False,
     )
 
+    system.assert_not_called()
+    if start_after:
+        warning.assert_any_call(
+            f"Experiment {start_after} does not exist. Ignoring the start_after trigger."
+        )
     assert len(result) == 7
 
     (
