@@ -283,68 +283,20 @@ def test_offline_recover(
                 else:
                     job.status = Status.WAITING
 
-            job_data_dc = JobData(
-                _id=0,
-                counter=0,
-                job_name=job.name,
-                submit=11111,
-                status="COMPLETED",
-                rowtype=0,
-                ncpus=0,
-                wallclock="00:01",
-                qos="debug",
-                date=job.date,
-                member=job.member,
-                section=job.section,
-                chunk=job.chunk,
-                platform=job.platform_name,
-                job_id=job.id,
-                children=None,
-                run_id=1,
-                workflow_commit=None,
-            )
+            job_data_dc = JobData(_id=0, counter=0, job_name=job.name, submit=11111, status="COMPLETED", rowtype=0,
+                                  ncpus=0, wallclock="00:01", qos="debug", date=job.date, section=job.section,
+                                  member=job.member, chunk=job.chunk, platform=job.platform_name, job_id=job.id,
+                                  run_id=1, children=None, workflow_commit=None)
             db_manager._insert_job_data(job_data_dc)
-            job_data_dc = JobData(
-                _id=0,
-                counter=1,
-                job_name=job.name,
-                submit=11111,
-                status="FAILED",
-                rowtype=0,
-                ncpus=0,
-                wallclock="00:01",
-                qos="debug",
-                date=job.date,
-                member=job.member,
-                section=job.section,
-                chunk=job.chunk,
-                platform=job.platform_name,
-                job_id=job.id,
-                children=None,
-                run_id=2,
-                workflow_commit=None,
-            )
+            job_data_dc = JobData(_id=0, counter=1, job_name=job.name, submit=11111, status="FAILED", rowtype=0,
+                                  ncpus=0, wallclock="00:01", qos="debug", date=job.date, section=job.section,
+                                  member=job.member, chunk=job.chunk, platform=job.platform_name, job_id=job.id,
+                                  run_id=2, children=None, workflow_commit=None)
             db_manager._insert_job_data(job_data_dc)
-            job_data_dc = JobData(
-                _id=0,
-                counter=2,
-                job_name=job.name,
-                submit=11111,
-                status="COMPLETED",
-                rowtype=0,
-                ncpus=0,
-                wallclock="00:01",
-                qos="debug",
-                date=job.date,
-                member=job.member,
-                section=job.section,
-                chunk=job.chunk,
-                platform=job.platform_name,
-                job_id=job.id,
-                children=None,
-                run_id=3,
-                workflow_commit=None,
-            )
+            job_data_dc = JobData(_id=0, counter=2, job_name=job.name, submit=11111, status="COMPLETED", rowtype=0,
+                                  ncpus=0, wallclock="00:01", qos="debug", date=job.date, section=job.section,
+                                  member=job.member, chunk=job.chunk, platform=job.platform_name, job_id=job.id,
+                                  run_id=3, children=None, workflow_commit=None)
             db_manager._insert_job_data(job_data_dc)
         job_list_.save()
 
