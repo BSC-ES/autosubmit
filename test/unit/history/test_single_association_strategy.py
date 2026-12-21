@@ -28,25 +28,9 @@ from autosubmit.job.job_common import Status
 
 
 def _create_job_data_dc(_id, name):
-    return JobData(
-        _id=_id,
-        counter=_id,
-        job_name=name,
-        submit=str(int(time())),
-        status=Status,
-        rowtype=RowType.NORMAL,
-        ncpus=1,
-        wallclock='00:30',
-        qos='gp_debug',
-        date=datetime.now(),
-        member='fc0',
-        section='SIM',
-        chunk='2',
-        platform='MARENOSTRUM5',
-        job_id='test',
-        children=[],
-        run_id='1',
-        workflow_commit='')
+    return JobData(_id=_id, counter=_id, job_name=name, submit=str(int(time())), status=Status, rowtype=RowType.NORMAL,
+                   ncpus=1, wallclock='00:30', qos='gp_debug', date=datetime.now(), section='SIM', member='fc0',
+                   chunk='2', platform='MARENOSTRUM5', job_id='test', run_id='1', children=[], workflow_commit='')
 
 
 def test_straight_wrapper_distribution_with_wrappers(tmp_path):

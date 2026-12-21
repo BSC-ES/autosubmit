@@ -28,11 +28,44 @@ class JobData:
     Robust representation of a row in the job_data table of the experiment history database.
     """
 
-    def __init__(self, _id, counter=1, job_name="None", created=None, modified=None, submit=0, start=0, finish=0,
-                 status="UNKNOWN", rowtype=0, ncpus=0, wallclock="00:00", qos="debug", energy=0, date="", section="",
-                 member="", chunk=0, last=1, platform="NA", job_id=0, extra_data="", nnodes=0, run_id=None, MaxRSS=0.0,
-                 AveRSS=0.0, out="", err="", rowstatus=Models.RowStatus.INITIAL, children="", platform_output="",
-                 workflow_commit="", split=None, splits=None, fail_count=0):
+    def __init__(
+            self,
+            _id,
+            counter: int = 1,
+            job_name: str = "",
+            created = None,
+            modified = None,
+            submit: int = 0,
+            start: int = 0,
+            finish: int = 0,
+            status: str = "UNKNOWN",
+            rowtype: int = 0,
+            ncpus: int = 0,
+            wallclock: str = "00:00",
+            qos: str = "debug",
+            energy: int = 0,
+            date: str = "",
+            section: str = "",
+            member: str = "",
+            chunk: int = 0,
+            last: int = 1,
+            platform: str = "NA",
+            job_id: int = 0,
+            extra_data: str = "",
+            nnodes: int = 0,
+            run_id=None,
+            MaxRSS: float | int = 0.0,
+            AveRSS: float | int = 0.0,
+            out: str = "",
+            err: str = "",
+            rowstatus: int = Models.RowStatus.INITIAL,
+            children: str = "",
+            platform_output: str = "",
+            workflow_commit: str = "",
+            split=None,
+            splits=None,
+            fail_count: int = 0,
+    ):
         """Initialize JobData with all job tracking fields."""
         self._id = _id
         self.counter = counter
@@ -49,7 +82,7 @@ class JobData:
         self.qos = qos if qos else "debug"
         self._energy = round(energy, 2) if energy else 0
         self.date = date if date else ""
-        self.section = section if section else ""
+        self.section = section
         self.member = member if member else ""
         self.chunk = chunk if chunk else 0
         self.last = last
@@ -132,44 +165,32 @@ class JobData:
 
     @property
     def submit(self):
-        """
-        Returns to submit time timestamp as an integer.
-        """
+        """Returns to submit time timestamp as an integer."""
         return int(self._submit)
 
     @property
     def start(self):
-        """
-        Returns the start time timestamp as an integer.
-        """
+        """Returns the start time timestamp as an integer."""
         return int(self._start)
 
     @property
     def finish(self):
-        """
-        Returns the finish time timestamp as an integer.
-        """
+        """Returns the finish time timestamp as an integer."""
         return int(self._finish)
 
     @property
     def platform(self):
-        """
-        Returns the name of the platform, "NA" if no platform is set.
-        """
+        """Returns the name of the platform, "NA" if no platform is set."""
         return self._platform
 
     @property
     def energy(self):
-        """
-        Returns the energy spent value (JOULES) as an integer.
-        """
+        """Returns the energy spent value (JOULES) as an integer."""
         return self._energy
 
     @property
-    def wrapper_code(self):
-        """ 
-        Another name for rowtype
-        """
+    def wrapper_code(self) -> int:
+        """Another name for rowtype"""
         if self.rowtype > 2:
             return self.rowtype
         else:
@@ -193,9 +214,7 @@ class JobData:
 
     @energy.setter
     def energy(self, energy):
-        """
-        Set the energy value. If it is different from the current energy value, an update flag will be activated.
-        """
+        """Set the energy value. If it is different from the current energy value, an update flag will be activated."""
         if energy > 0:
             if energy != self._energy:
                 # print("Updating energy to {0} from {1}.".format(
@@ -209,49 +228,38 @@ class JobData:
     #       (e.g. Autosubmit API) relies on them.
     @property
     def delta_queue_time(self):
-        """
-        Returns queuing time as a timedelta object.
-        """
+        """Returns queuing time as a timedelta object."""
         return str(timedelta(seconds=self.queuing_time))
 
     @property
     def delta_running_time(self):
-        """
-        Returns running time as a timedelta object.
-        """
+        """Returns running time as a timedelta object."""
         return str(timedelta(seconds=self.running_time))
 
     @property
     def submit_datetime(self):
-        """
-        Return to submit time as a datetime object, None if submit time equal 0.
-        """
+        """Return to submit time as a datetime object, None if submit time equal 0."""
         if self.submit > 0:
             return datetime.fromtimestamp(self.submit)
         return None
 
     @property
     def start_datetime(self):
-        """
-        Return the start time as a datetime object, None if start time equal 0.
-        """
+        """Return the start time as a datetime object, None if start time equal 0."""
         if self.start > 0:
             return datetime.fromtimestamp(self.start)
         return None
 
     @property
     def finish_datetime(self):
-        """
-        Return the finish time as a datetime object, None if start time equal 0.
-        """
+        """Return the finish time as a datetime object, None if start time equal 0."""
         if self.finish > 0:
             return datetime.fromtimestamp(self.finish)
         return None
 
     @property
     def running_time(self):
-        """
-        Calculates and returns the running time of the job, in seconds.
+        """Calculates and returns the running time of the job, in seconds.
 
         :return: Running time in seconds.   
         """
@@ -261,8 +269,7 @@ class JobData:
 
     @property
     def queuing_time(self):
-        """
-        Calculates and returns the queuing time of the job, in seconds.
+        """Calculates and returns the queuing time of the job, in seconds.
 
         :return: Queueing time in seconds.   
         """

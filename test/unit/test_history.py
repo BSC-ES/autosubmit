@@ -509,66 +509,6 @@ def test_get_finish_data_dc(tmp_path, monkeypatch):
     assert finish_data_dc.qos == inserted_job_data_dc.qos
 
 
-def test_update_submit_time(tmp_path, monkeypatch):
-    """Test that update_submit_time correctly updates the submit time of an existing job record.
-
-    :param tmp_path: Pytest fixture providing a temporary directory unique to the test invocation.
-    :param monkeypatch: Pytest fixture for monkeypatching attributes and environment variables.
-    :raises AssertionError: If the submit time is not updated correctly.
-    """
-    monkeypatch.setattr(BasicConfig, "JOBDATA_DIR", str(tmp_path))
-    exp_history = ExperimentHistory("tt00")
-    exp_history.initialize_database()
-    # An experiment run must exist before job data can be written.
-    exp_history.create_new_experiment_run()
-
-    JOB_NAME = "a29z_20000101_fc2_1_SIM"
-    NCPUS = 128
-    PLATFORM_NAME = "marenostrum5"
-    JOB_ID = 101
-    FAIL_COUNT = 0
-
-    initial_submit_time = int(time.time())
-    exp_history.write_submit_time(
-        JOB_NAME, initial_submit_time, "COMPLETED", NCPUS, "00:30",
-        "debug", "20000101", "fc2", "SIM", 1, PLATFORM_NAME,
-        JOB_ID, children="", fail_count=FAIL_COUNT
-    )
-
-    new_submit_time = initial_submit_time + 3600  # Add 1 hour
-    exp_history.update_submit_time(JOB_NAME, new_submit_time, fail_count=FAIL_COUNT)
-
-    finish_data_dc = exp_history.get_finish_data_dc(JOB_NAME, fail_count=FAIL_COUNT)
-    assert finish_data_dc is not None, "get_finish_data_dc returned None; record not found."
-    assert finish_data_dc.submit == new_submit_time, f"Expected submit time {new_submit_time}, got {finish_data_dc.submit}"
-
-
-def test_update_submit_time_returns_none_when_not_found(tmp_path, monkeypatch):
-    """update_submit_time returns None when no record exists for that fail_count."""
-    monkeypatch.setattr(BasicConfig, "JOBDATA_DIR", str(tmp_path))
-    exp_history = ExperimentHistory("tt00")
-    exp_history.initialize_database()
-    exp_history.create_new_experiment_run()
-
-    JOB_NAME = "a29z_20000101_fc2_1_SIM"
-    NCPUS = 128
-    PLATFORM_NAME = "marenostrum5"
-    JOB_ID = 101
-
-    exp_history.write_submit_time(
-        JOB_NAME, int(time.time()), "COMPLETED", NCPUS, "00:30",
-        "debug", "20000101", "fc2", "SIM", 1, PLATFORM_NAME,
-        JOB_ID, children="", fail_count=0
-    )
-
-    result = exp_history.update_submit_time(JOB_NAME, int(time.time()) + 3600, fail_count=1)
-
-    assert result is None, "update_submit_time should return None when fail_count=1 does not exist"
-
-    loaded = exp_history.get_finish_data_dc(JOB_NAME, fail_count=1)
-    assert loaded is None, "No record should exist for fail_count=1"
-
-
 def _bare_history(manager=None) -> ExperimentHistory:
     """Build an ``ExperimentHistory``"""
     exp = ExperimentHistory.__new__(ExperimentHistory)
@@ -580,7 +520,6 @@ def _bare_history(manager=None) -> ExperimentHistory:
 
 @pytest.mark.parametrize("method, args", [
     ("get_submit_data_dc", ("job", 0)),
-    ("update_submit_time", ("job",)),
     ("process_status_changes", ([],)),
     ("process_job_list_changes_to_experiment_totals", ([],)),
 ])

@@ -400,14 +400,14 @@ class Job:
         self.rerun_only = False
         self.delay_end = None
         self.wrapper_type = None
-        self._wrapper_queue = None
+        self._wrapper_queue: str = ""
         self._platform: ParamikoPlatform = None
         self._queue = None
         self._partition = None
         self.retry_delay = None
         #: (str): Type of the job, as given on job configuration file. (job: TASKTYPE)
-        self._section: str | None = None
-        self._wallclock: str | None = None
+        self._section: str = ""
+        self._wallclock: str = "00:00"
         self.wchunkinc = None
         self._tasks = None
         self._nodes = None
@@ -529,7 +529,7 @@ class Job:
         self.rerun_only = False
         self.delay_end = None
         self.wrapper_type = None
-        self._wrapper_queue = None
+        self._wrapper_queue: str = ""
         self._queue = None
         self._partition = None
         self.retry_delay = None
@@ -2964,16 +2964,27 @@ class Job:
 
         status = self.status if self.status == Status.COMPLETED else Status.FAILED
         # TODO: for compatibility reasons.. convert back to EPOCH for database storage
-        exp_history.write_submit_time(self.name, submit=self._datestr_to_epoch(str(self.submit_time_timestamp)),
-                                      status=Status.VALUE_TO_KEY.get(status, "UNKNOWN"), ncpus=0,
-                                      wallclock=self.wallclock, qos=self.queue, date=self.date, member=self.member,
-                                      section=self.section, chunk=self.chunk,
-                                      platform=self.platform_name, job_id=self.id, wrapper_queue=self._wrapper_queue,
-                                      wrapper_code=2 if not self.packed else 1,
-                                      children=self.children_names_str, workflow_commit=self.workflow_commit,
-                                      split=self.split if self.split and int(self.split) > 0 else None,
-                                      splits=self.splits if self.splits and int(self.splits) > 0 else None,
-                                      fail_count=attempt)
+        exp_history.write_submit_time(
+            self.name,
+            submit=self._datestr_to_epoch(str(self.submit_time_timestamp)),
+            status=Status.VALUE_TO_KEY.get(status, "UNKNOWN"),
+            ncpus=0,
+            wallclock=self.wallclock,
+            qos=self.queue,
+            date=self.date,
+            member=self.member,
+            section=self.section,
+            chunk=self.chunk,
+            platform=self.platform_name,
+            job_id=self.id,
+            wrapper_queue=self._wrapper_queue,
+            wrapper_code=2 if not self.packed else 1,
+            children=self.children_names_str,
+            workflow_commit=self.workflow_commit,
+            split=self.split if self.split and int(self.split) > 0 else None,
+            splits=self.splits if self.splits and int(self.splits) > 0 else None,
+            fail_count=attempt,
+        )
 
     def update_start_time(self, attempt=-1):
         """Updates the job's start time based on the count of retries.
@@ -3304,7 +3315,7 @@ class WrapperJob(Job):
             return False
 
     @staticmethod
-    def _is_finished(job: Job, wrapper_job_set) -> bool:
+    def _is_finished(job: 'Job', wrapper_job_set) -> bool:
         """Return True if job counts as finished within this wrapper.
 
         A WAITING job counts as finished only when at least one of its
@@ -3321,7 +3332,7 @@ class WrapperJob(Job):
         return False
 
     @staticmethod
-    def _inner_job_can_run(inner_job: Job, wrapper_job_set) -> bool:
+    def _inner_job_can_run(inner_job: 'Job', wrapper_job_set) -> bool:
         """Return True if the inner job can run within this wrapper.
 
         A inner_job can run when all of its parents of the current wrapper have COMPLETED status.
@@ -3332,7 +3343,7 @@ class WrapperJob(Job):
             if parent in wrapper_job_set
         )
 
-    def _apply_io_safe_wait(self, inner_job: Job, current_stat: Status, timeout_to: Status,
+    def _apply_io_safe_wait(self, inner_job: 'Job', current_stat: Status, timeout_to: Status,
                             keep_alive: Status | None = None) -> Status:
         """Track elapsed time since wrapper finished; timeout transitions to timeout_to.
 
@@ -3350,7 +3361,7 @@ class WrapperJob(Job):
             return timeout_to
         return keep_alive if keep_alive is not None else current_stat
 
-    def _compute_inner_job_status(self, inner_job: Job, stat_statuses: dict, wrapper_is_done: bool) -> int:
+    def _compute_inner_job_status(self, inner_job: 'Job', stat_statuses: dict, wrapper_is_done: bool) -> int:
         """Determine the new status for a single inner job.
 
         :param inner_job: The inner job to compute the status for.
@@ -3460,7 +3471,7 @@ class WrapperJob(Job):
 
         return save
 
-    def _check_inner_job_wallclock(self, job: Job, vertical_wrapper) -> bool:
+    def _check_inner_job_wallclock(self, job: 'Job', vertical_wrapper) -> bool:
         """This will check if the job is running longer than the wallclock was set to be run.
 
         :param job: The inner job of a job.

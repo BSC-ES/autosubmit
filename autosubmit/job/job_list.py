@@ -36,7 +36,6 @@ from autosubmit.database.managers.job_list import JobsDbManager
 from autosubmit.helpers.data_transfer import JobRow
 from autosubmit.helpers.enums import ChunkUnit
 from autosubmit.history.experiment_history import ExperimentHistory
-from autosubmit.job.job import Job, WrapperJob
 from autosubmit.job.job_common import (
     DEFAULT_START_CONDITION,
     Status,
@@ -45,12 +44,14 @@ from autosubmit.job.job_common import (
     parse_start_conditions,
 )
 from autosubmit.job.job_dict import DicJobs
-from autosubmit.job.job_utils import Dependency, change_jobs_status
+from autosubmit.job.job_utils import change_jobs_status
 from autosubmit.log.log import AutosubmitCritical, Log
 from autosubmit.platforms.platform import Platform
 
 if TYPE_CHECKING:
     from autosubmit.config.configcommon import AutosubmitConfig
+    from autosubmit.job.job import Job, WrapperJob
+    from autosubmit.job.job_utils import Dependency
     from autosubmit.monitor.diagram import JobData
 
 
@@ -151,7 +152,7 @@ class JobList:
         raise AttributeError("graph_dict is a dynamic view and cannot be directly modified.")
 
     @property
-    def job_list(self) -> list[Job]:
+    def job_list(self) -> list['Job']:
         """Dynamically return a list of all 'job' attributes from the graph nodes."""
         try:
             return [data['job'] for _, data in self.graph.nodes(data=True)]
@@ -427,6 +428,7 @@ class JobList:
 
         :param node: Dictionary containing job node data.
         """
+        from autosubmit.job.job import Job
         self.graph.add_node(node["name"], job=Job(loaded_data=node))
         job = self.graph.nodes[node["name"]]["job"]
         if not node.get("platform_name", None):
@@ -764,7 +766,7 @@ class JobList:
                 if loaded:
                     loaded_tracker.add(name)
 
-    def ensure_parents_loaded(self, job: Job) -> None:
+    def ensure_parents_loaded(self, job: 'Job') -> None:
         """Load parent Job objects for a job from the database if not already set.
 
         Creates lightweight Job objects for parents without adding them to the graph.
@@ -772,6 +774,7 @@ class JobList:
 
         :param job: The job whose parents need to be loaded.
         """
+        from autosubmit.job.job import Job
         if job.parents or not self.dbmanager:
             return
         parent_names = self.dbmanager.select_parent_names(job.name)
@@ -966,7 +969,8 @@ class JobList:
                 self.graph.remove_edge(relation_to_delete[0], relation_to_delete[1])
 
     @staticmethod
-    def _manage_dependencies(dependencies_keys: dict, dic_jobs: DicJobs) -> dict[Any, Dependency]:
+    def _manage_dependencies(dependencies_keys: dict, dic_jobs: DicJobs) -> dict[Any, 'Dependency']:
+        from autosubmit.job.job_utils import Dependency
         parameters = dic_jobs.experiment_data["JOBS"]
         dependencies = {}
         for key in list(dependencies_keys):
@@ -1177,7 +1181,7 @@ class JobList:
             filters = [{}]
         return filters
 
-    def _check_dates(self, relationships: dict, current_job: Job) -> dict:
+    def _check_dates(self, relationships: dict, current_job: 'Job') -> dict:
         """Check if the current_job_value is included in the filter_from and retrieve filter_to value
 
         :param relationships: Remaining filters to apply.
@@ -1213,7 +1217,7 @@ class JobList:
         # {DATES_TO: "20020201", MEMBERS_TO: "fc2", CHUNKS_TO: "ALL", SPLITS_TO: "2"}
         return filters_to_apply
 
-    def _check_members(self, relationships: dict, current_job: Job) -> dict:
+    def _check_members(self, relationships: dict, current_job: 'Job') -> dict:
         """Check if the current_job_value is included in the filter_from and retrieve filter_to value
 
         :param relationships: Remaining filters to apply.
@@ -1236,7 +1240,7 @@ class JobList:
         filters_to_apply = self._unify_to_filters(filters_to_apply)
         return filters_to_apply
 
-    def _check_chunks(self, relationships: dict, current_job: Job) -> dict:
+    def _check_chunks(self, relationships: dict, current_job: 'Job') -> dict:
         """Check if the current_job_value is included in the filter_from and retrieve filter_to value
 
         :param relationships: Remaining filters to apply.
@@ -1374,7 +1378,7 @@ class JobList:
 
         return unified_filter
 
-    def _filter_current_job(self, current_job: Job, relationships: dict) -> dict:
+    def _filter_current_job(self, current_job: 'Job', relationships: dict) -> dict:
         """This function will filter the current job based on the relationships given.
 
         :param current_job: Current job to filter
@@ -1425,9 +1429,9 @@ class JobList:
 
     def add_special_conditions(
             self,
-            job: Job,
+            job: 'Job',
             special_conditions: dict[str, Any],
-            parent: Job
+            parent: 'Job'
     ) -> None:
         """
         Add special conditions to the edge between a parent job and a child job in the workflow graph.
@@ -1461,7 +1465,7 @@ class JobList:
         parent.max_checkpoint_step = max(int(parent.max_checkpoint_step or 0), from_step)
         self.graph.edges[parent.name, job.name].update(accepted_statuses=accepted_statuses, from_step=from_step)
 
-    def _apply_jobs_edge_info(self, job: Job, dependencies: dict[str, Dependency]) -> None:
+    def _apply_jobs_edge_info(self, job: 'Job', dependencies: dict[str, 'Dependency']) -> None:
         """Apply edge information to the job based on its dependencies.
         :param job: The job to which edge information is applied.
         :param dependencies: A dictionary of dependencies associated with the job.
@@ -1740,7 +1744,7 @@ class JobList:
 
         return special_dependencies, problematic_dependencies
 
-    def get_filters_to_apply(self, job: Job, dependency: Dependency) -> dict:
+    def get_filters_to_apply(self, job: 'Job', dependency: 'Dependency') -> dict:
         """Get the filters to apply for a given job and dependency.
         :param job: The job object containing job details.
         :param dependency: The dependency object containing dependency details.
@@ -1752,7 +1756,7 @@ class JobList:
             return {}
         return filters_to_apply
 
-    def _normalize_auto_keyword(self, job: Job, dependency: Dependency) -> Dependency:
+    def _normalize_auto_keyword(self, job: 'Job', dependency: 'Dependency') -> 'Dependency':
         """Normalize the 'auto' keyword in the dependency relationships for a job.
 
         This function adjusts the 'SPLITS_TO' value in the dependency relationships
@@ -1789,12 +1793,12 @@ class JobList:
     def _manage_job_dependencies(
             self,
             dic_jobs: DicJobs,
-            job: Job,
+            job: 'Job',
             date_list: list[str],
             member_list: list[str],
             chunk_list: list[int],
             dependencies_keys: dict[str, Any],
-            dependencies: dict[str, Dependency],
+            dependencies: dict[str, 'Dependency'],
             graph: DiGraph,
     ) -> set[str]:
         """Manage job dependencies for a given job and update the dependency graph.
@@ -2208,6 +2212,7 @@ class JobList:
         :return filtered_jobs_fake_date_member: List of fake jobs. \n
         :return fake_original_job_map: Dictionary that maps fake job to original one. \n
         """
+        from autosubmit.job.job import Job
         filtered_jobs_fake_date_member = []
         fake_original_job_map = {}
 
@@ -2606,7 +2611,7 @@ class JobList:
         waiting_jobs = [job for job in self.job_list if (
                 job.platform.type == platform_type and job.status == Status.WAITING)]
         return waiting_jobs
-    def get_held_jobs(self, platform=None) -> list[Job]:
+    def get_held_jobs(self, platform=None) -> list['Job']:
         """Returns a list of jobs in the platforms (Held).
 
         :param platform: job platform
@@ -2763,7 +2768,7 @@ class JobList:
             active = []
         return active
 
-    def get_job_by_name(self, name: str) -> Job | None:
+    def get_job_by_name(self, name: str) -> 'Job | None':
         """Returns the job that its name matches parameter name.
 
         :parameter name: name to look for
@@ -2918,7 +2923,7 @@ class JobList:
         """
         return sorted(self.job_list, key=lambda k: k.status)
 
-    def save_jobs(self, jobs_to_save: list[Job] | None = None, reset_log_counters: bool = False) -> None:
+    def save_jobs(self, jobs_to_save: list['Job'] | None = None, reset_log_counters: bool = False) -> None:
         """Persists the job list
 
         :param jobs_to_save: Optional list of jobs to save. If None, saves all jobs in the job list.
@@ -2935,7 +2940,7 @@ class JobList:
                 self.dbmanager.save_jobs(jobs_to_save, reset_log_counters=reset_log_counters)
             Log.info("Jobs saved.")
 
-    def load_jobs(self, full_load: bool = False, load_failed_jobs: bool = False) -> list[Job]:
+    def load_jobs(self, full_load: bool = False, load_failed_jobs: bool = False) -> list['Job']:
         """Load jobs from the database.
 
         Load job nodes from persistent storage into memory and return them as a list
@@ -2951,7 +2956,7 @@ class JobList:
         self.total_size, self.completed_size, self.failed_size = self.dbmanager.get_job_list_size()
         return nodes
 
-    def load_job_by_name(self, job_name: str) -> Job | None:
+    def load_job_by_name(self, job_name: str) -> 'Job | None':
         """
         Loads a job by its name from the database.
 
@@ -3107,13 +3112,14 @@ class JobList:
             return None
         return parts[0], parts[1].upper()
 
-    def _resolve_update_job(self, job_name: str, jobs_by_name: dict[str, Job]) -> tuple[Job | None, bool]:
+    def _resolve_update_job(self, job_name: str, jobs_by_name: dict[str, 'Job']) -> tuple['Job | None', bool]:
         """Resolve a job name from memory, falling back to the database.
 
         :return: A tuple with the resolved job (None if unknown everywhere) and a flag
             telling whether the job was loaded from the database (and therefore is not
             part of the in-memory graph).
         """
+        from autosubmit.job.job import Job
         job = jobs_by_name.get(job_name.upper())
         if job:
             return job, False
@@ -3128,7 +3134,7 @@ class JobList:
 
     def _collect_update_changes(
             self, lines: list[str],
-    ) -> tuple[list[tuple[Job, int]], list[tuple[Job, int]]]:
+    ) -> tuple[list[tuple['Job', int]], list[tuple['Job', int]]]:
         """Validate the update file lines and collect the status changes to apply.
 
         Loaded jobs and jobs resolved from the database are returned in mutually exclusive
@@ -3138,7 +3144,7 @@ class JobList:
         :param lines: Raw lines of the update file.
         :return: A tuple with the ``(job, status)`` pairs for loaded and for unloaded jobs.
         """
-        jobs_by_name: dict[str, Job] = {}
+        jobs_by_name: dict[str, 'Job'] = {}
         for job in self.job_list:
             jobs_by_name.setdefault(job.name.upper(), job)
 
@@ -3148,8 +3154,8 @@ class JobList:
             if parsed_line is not None:
                 entries[parsed_line[0].upper()] = parsed_line
 
-        job_status_pairs: list[tuple[Job, int]] = []
-        unloaded_job_status_pairs: list[tuple[Job, int]] = []
+        job_status_pairs: list[tuple['Job', int]] = []
+        unloaded_job_status_pairs: list[tuple['Job', int]] = []
         for job_name, status_str in entries.values():
             job, from_db = self._resolve_update_job(job_name, jobs_by_name)
             if job is None:
@@ -3181,7 +3187,7 @@ class JobList:
                 job_status_pairs.append((job, status))
         return job_status_pairs, unloaded_job_status_pairs
 
-    def _persist_unloaded_job_changes(self, unloaded_job_status_pairs: list[tuple[Job, int]]) -> None:
+    def _persist_unloaded_job_changes(self, unloaded_job_status_pairs: list[tuple['Job', int]]) -> None:
         """Apply and persist status changes of jobs that are not part of the in-memory graph.
 
         The status is applied with :meth:`Job.apply_status`, so re-runnable targets reset
@@ -3246,7 +3252,7 @@ class JobList:
     def parameters(self, value):
         self._parameters = value
 
-    def _poll_checkpoint_step(self, job: Job) -> int:
+    def _poll_checkpoint_step(self, job: 'Job') -> int:
         """Return the highest checkpoint step reached by the parent job.
 
         Checkpoint files are named ``<parent>_CHECKPOINT_<attempt>_<step>`` in the parent's
@@ -3315,7 +3321,7 @@ class JobList:
     def _count_parents_status(
             parents_edge_info: dict,
             parents_nodes: dict
-    ) -> tuple[list[Job], list[Job]]:
+    ) -> tuple[list['Job'], list['Job']]:
         """Split the parents of a job into completed and non-completed ones.
 
         A parent counts as completed when :func:`is_edge_satisfied` accepts it for its edge.
@@ -3324,8 +3330,8 @@ class JobList:
         :param parents_nodes: Mapping of parent name to its ``Job`` instance.
         :return: A ``(non_completed, completed)`` tuple of parent lists.
         """
-        completed: list[Job] = []
-        non_completed: list[Job] = []
+        completed: list['Job'] = []
+        non_completed: list['Job'] = []
         for parent_name, edge_info in parents_edge_info.items():
             parent = parents_nodes[parent_name]
             satisfied = is_edge_satisfied(
@@ -3338,7 +3344,7 @@ class JobList:
 
         return non_completed, completed
 
-    def _parents_satisfied(self, job: Job) -> bool:
+    def _parents_satisfied(self, job: 'Job') -> bool:
         """Return whether every parent of a job satisfies its incoming edge condition.
 
         Parents without a graph edge fall back to the default start condition.
@@ -3460,7 +3466,7 @@ class JobList:
         Log.debug('Update finished')
         return save_jobs
 
-    def is_wrapper_still_running(self, job: Job) -> bool:
+    def is_wrapper_still_running(self, job: 'Job') -> bool:
         """
         Check if the wrapper job for a given job is still running.
 
@@ -4009,7 +4015,7 @@ class JobList:
             return 'Job List object'
         return "\n".join(results)
 
-    def _recursion_print(self, job, level, visited=[], status_change=None, nocolor=False) -> str:
+    def _recursion_print(self, job: 'Job', level, visited=[], status_change=None, nocolor=False) -> str:
         """Returns the list of children in a recursive way
         Traverses the dependency tree
 
@@ -4286,7 +4292,7 @@ class JobList:
     def update_as_conf(self, as_conf: 'AutosubmitConfig') -> None:
         self._as_conf = as_conf
 
-    def add_job(self, job: Job):
+    def add_job(self, job: 'Job'):
         self.graph.add_node(job.name, job=job)
 
     def recover_last_data(self, finished_jobs: list["Job"] | None = None) -> None:
@@ -4319,7 +4325,7 @@ class JobList:
             job.updated_log = job.fail_count + 1
 
     def _get_jobs_by_name(self, status: list[int] | None = None, platform: Platform = None,
-                          return_only_names=False) -> list[str] | list["Job"]:
+                          return_only_names=False) -> list[str] | list['Job']:
         """Return jobs filtered by status and/or platform as names or Job objects.
 
         :param status: Optional list of job statuses to filter by.
@@ -4343,7 +4349,7 @@ class JobList:
         :return: Set of completed job names.
         """
 
-        job_names: list[str] | list[Job] = self._get_jobs_by_name(platform=platform, return_only_names=True)
+        job_names: list[str] | list['Job'] = self._get_jobs_by_name(platform=platform, return_only_names=True)
         if job_names:
             exp_history = ExperimentHistory(self.expid)
             jobs_data = exp_history.manager.get_jobs_data_last_row(job_names)  # This gets only the last row

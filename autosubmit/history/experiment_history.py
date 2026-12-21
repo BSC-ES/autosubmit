@@ -16,8 +16,8 @@ import traceback
 from time import time
 from typing import TYPE_CHECKING
 
-import autosubmit.database.models.records as Models
-import autosubmit.history.utils as HUtils
+import autosubmit.database.models.records as models
+import autosubmit.history.utils as hutils
 from autosubmit.config.basicconfig import BasicConfig
 from autosubmit.database.managers.history import (
     SqlAlchemyExperimentHistoryDbManager,
@@ -35,10 +35,13 @@ from autosubmit.history.strategies import (
     StraightWrapperAssociationStrategy,
     TwoDimWrapperDistributionStrategy,
 )
+from autosubmit.job.job_list import JobList
 from autosubmit.log.log import Log
 
 if TYPE_CHECKING:
+    from autosubmit.config.configcommon import AutosubmitConfig
     from autosubmit.job.job import Job
+
 
 
 class ExperimentHistory:
@@ -80,35 +83,55 @@ class ExperimentHistory:
             return self._manager.is_header_ready_db_version()
         return False
 
-    def write_submit_time(self, job_name, submit=0, status="UNKNOWN", ncpus=0, wallclock="00:00", qos="debug", date="",
-                          member="", section="", chunk=0, platform="NA", job_id=0, wrapper_queue=None,
-                          wrapper_code=None, children="", workflow_commit="", split=None, splits=None,
-                          fail_count=0):
+    def write_submit_time(
+        self,
+        job_name: str,
+        submit: int = 0,
+        status: str = "UNKNOWN",
+        ncpus: int = 0,
+        wallclock: str = "00:00",
+        qos: str = "debug",
+        date: str = "",
+        member: str = "",
+        section: str = "",
+        chunk: int = 0,
+        platform: str = "NA",
+        job_id: int = 0,
+        wrapper_queue: str | None = None,
+        wrapper_code: int | None = None,
+        children: str = "",
+        workflow_commit: str = "",
+        split = None,
+        splits = None,
+        fail_count: int = 0,
+    ) -> None:
         status = status if status == "COMPLETED" else "FAILED"
         try:
             next_counter = self._get_next_counter_by_job_name(job_name)
             current_experiment_run = self.manager.get_experiment_run_dc_with_max_id()
-            job_data_dc = JobData(_id=0,
-                                  counter=next_counter,
-                                  job_name=job_name,
-                                  submit=submit,
-                                  status=status,
-                                  rowtype=self._get_defined_rowtype(wrapper_code),
-                                  ncpus=ncpus,
-                                  wallclock=wallclock,
-                                  qos=self._get_defined_queue_name(wrapper_queue, wrapper_code, qos),
-                                  date=date,
-                                  member=member,
-                                  section=section,
-                                  chunk=chunk,
-                                  platform=platform,
-                                  job_id=job_id,
-                                  children=children,
-                                  run_id=current_experiment_run.run_id,
-                                  workflow_commit=workflow_commit,
-                                  split=split,
-                                  splits=splits,
-                                  fail_count=fail_count)
+            job_data_dc: JobData = JobData(
+                _id=0,
+                counter=next_counter,
+                job_name=job_name,
+                submit=submit,
+                status=status,
+                rowtype=self._get_defined_rowtype(wrapper_code),
+                ncpus=ncpus,
+                wallclock=wallclock,
+                qos=self._get_defined_queue_name(wrapper_queue, wrapper_code, qos),
+                date=date,
+                section=section,
+                member=member,
+                chunk=chunk,
+                platform=platform,
+                job_id=job_id,
+                run_id=current_experiment_run.run_id,
+                children=children,
+                workflow_commit=workflow_commit,
+                split=split,
+                splits=splits,
+                fail_count=fail_count
+            )
             return self.manager.register_submitted_job_data_dc(job_data_dc)
         except Exception as exp:
             self._log.log(str(exp), traceback.format_exc())
@@ -141,66 +164,18 @@ class ExperimentHistory:
         except Exception:
             return None
 
-    def update_submit_time(self, job_name: str, submit: int = 0, status: str = "UNKNOWN", ncpus: int = 0,
-                           wallclock: str = "00:00", qos: str = "debug", date: str = "", member: str = "",
-                           section: str = "", chunk: int = 0, platform: str = "NA", job_id: int = 0,
-                           wrapper_queue: str | None = None, wrapper_code: str | None = None,
-                           children: str = "", workflow_commit: str = "", split=None, splits=None,
-                           fail_count: int = 0) -> JobData | None:
-        """Updates an existing job submission entry in the database, identified by job name and fail count.
-
-        :param job_name: The name of the job.
-        :param submit: The submission time of the job. Defaults to 0.
-        :param status: The status of the job. Defaults to "UNKNOWN".
-        :param ncpus: The number of CPUs allocated for the job. Defaults to 0.
-        :param wallclock: The wallclock time allocated for the job. Defaults to "00:00".
-        :param qos: The quality of service. Defaults to "debug".
-        :param date: The date associated with the job. Defaults to an empty string.
-        :param member: The member associated with the job. Defaults to an empty string.
-        :param section: The section associated with the job. Defaults to an empty string.
-        :param chunk: The chunk number associated with the job. Defaults to 0.
-        :param platform: The platform on which the job is run. Defaults to "NA".
-        :param job_id: The job ID. Defaults to 0.
-        :param wrapper_queue: The wrapper queue. Defaults to None.
-        :param wrapper_code: The wrapper code. Defaults to None.
-        :param children: The children. Defaults to an empty string.
-        :param workflow_commit: The workflow commit identifier. Defaults to an empty string.
-        :param split: The split identifier. Defaults to None.
-        :param splits: The splits information. Defaults to None.
-        :param fail_count: The number of times the job has failed. Defaults to 0.
-        :return: The updated JobData instance, or None if the record is not found or an exception occurs.
-        """
-
-        try:
-            job_data_dc = self.manager.get_last_job_data_dc_by_job_name_and_fail_counter(job_name, fail_count)
-        except Exception:
-            return None
-        try:
-            job_data_dc.submit = submit
-            job_data_dc.status = status
-            job_data_dc.ncpus = ncpus
-            job_data_dc.wallclock = wallclock
-            job_data_dc.qos = self._get_defined_queue_name(wrapper_queue, wrapper_code, qos)
-            job_data_dc.date = date
-            job_data_dc.member = member
-            job_data_dc.section = section
-            job_data_dc.chunk = chunk
-            job_data_dc.platform = platform
-            job_data_dc.job_id = job_id
-            job_data_dc.children = children
-            job_data_dc.rowtype = self._get_defined_rowtype(wrapper_code)
-            job_data_dc.workflow_commit = workflow_commit
-            job_data_dc.split = split
-            job_data_dc.splits = splits
-            job_data_dc.fail_count = fail_count
-            return self.manager.update_job_data_dc_by_job_id_name(job_data_dc)
-        except Exception as exp:
-            self._log.log(str(exp), traceback.format_exc())
-            Log.debug(f'Historical Database error: {str(exp)} {traceback.format_exc()}')
-
-    def write_start_time(self, job_name: str, start: int = 0, status: str = "UNKNOWN", qos: str = "debug",
-                         job_id: int = 0, wrapper_queue: str | None = None, wrapper_code: str | None = None,
-                         children: str = "", fail_count: int = 0) -> JobData | None:
+    def write_start_time(
+        self,
+        job_name: str,
+        start: int = 0,
+        status: str = "UNKNOWN",
+        qos: str = "debug",
+        job_id: int = 0,
+        wrapper_queue: str | None = None,
+        wrapper_code: int | None = 0,
+        children: str = "",
+        fail_count: int = 0,
+    ) -> JobData | None:
         """
         Updates the start time and other details of a job in the database.
 
@@ -251,7 +226,7 @@ class ExperimentHistory:
             job_data_dc_last.finish = finish if finish > 0 else int(time())
             job_data_dc_last.status = status
             job_data_dc_last.job_id = job_id
-            job_data_dc_last.rowstatus = Models.RowStatus.PENDING_PROCESS
+            job_data_dc_last.rowstatus = models.RowStatus.PENDING_PROCESS
             job_data_dc_last.out = out_file if out_file else ""
             job_data_dc_last.err = err_file if err_file else ""
             return self.manager.update_job_data_dc_by_job_id_name(job_data_dc_last)
@@ -307,9 +282,14 @@ class ExperimentHistory:
             self._log.log(str(exp), traceback.format_exc())
             Log.debug(f'Historical Database error: {str(exp)} {traceback.format_exc()}')
 
-    def process_status_changes(self, job_list: "list[Job] | None" = None, chunk_unit: str = "NA", chunk_size: int = 0,
-                               current_config: str = "",
-                               status_counts: "dict[str, int] | None" = None) -> ExperimentRun | None:
+    def process_status_changes(
+            self,
+            job_list: list['Job'],
+            chunk_unit: str = "NA",
+            chunk_size: int = 0,
+            current_config: str = "",
+            status_counts: "dict[str, int] | None" = None
+    ) -> ExperimentRun | None:
         """Detect status differences between the job list and the ``job_data`` rows and update them.
 
         Creates a new run if necessary.
@@ -324,14 +304,8 @@ class ExperimentHistory:
         :return: the current ``ExperimentRun`` or None if the database failed.
         """
         try:
-            try:
-                current_experiment_run_dc = self.manager.get_experiment_run_dc_with_max_id()
-                update_these_changes = self._get_built_list_of_changes(job_list)
-            except Exception as exp:
-                Log.debug(str(exp), traceback.format_exc())
-                current_experiment_run_dc = None
-                update_these_changes = []
-                # ("no runs")
+            current_experiment_run_dc = self.manager.get_experiment_run_dc_with_max_id()
+            update_these_changes = self._get_built_list_of_changes(job_list)
             should_create_new_run = self.should_we_create_a_new_run(current_experiment_run_dc)
             if len(update_these_changes) > 0 and not should_create_new_run:
                 self.manager.update_many_job_data_change_status(update_these_changes)
@@ -346,13 +320,13 @@ class ExperimentHistory:
             self._log.log(str(exp), traceback.format_exc())
             Log.debug(f'Historical Database error: {str(exp)} {traceback.format_exc()}')
 
-    def _get_built_list_of_changes(self, job_list: "list[Job]"):
+    def _get_built_list_of_changes(self, job_list: list['Job']):
         """ Return: List of (current timestamp, current datetime str, status, rowstatus, id in job_data). One tuple per change. """
         job_data_dcs = self.detect_changes_in_job_list(job_list)
-        return [(HUtils.get_current_datetime(), job.status, Models.RowStatus.CHANGED, job._id) for job in job_data_dcs]
+        return [(hutils.get_current_datetime(), job.status, models.RowStatus.CHANGED, job._id) for job in job_data_dcs]
 
-    def process_job_list_changes_to_experiment_totals(self, job_list: "list[Job] | None" = None,
-                                                      status_counts: "dict[str, int] | None" = None) -> ExperimentRun | None:
+    def process_job_list_changes_to_experiment_totals(self, job_list: list['Job'] | None = None,
+                                                      status_counts: dict[str, int] | None = None) -> ExperimentRun | None:
         """Updates the current ``experiment_run`` row with totals computed from the given ``status_counts``.
 
         :param job_list: the jobs of the experiment as a plain list.
@@ -368,15 +342,14 @@ class ExperimentHistory:
             self._log.log(str(exp), traceback.format_exc())
             Log.debug(f'Historical Database error: {str(exp)} {traceback.format_exc()}')
 
-    def should_we_create_a_new_run(self, current_experiment_run_dc: ExperimentRun | None) -> bool:
+    @staticmethod
+    def should_we_create_a_new_run(current_experiment_run_dc: ExperimentRun) -> bool:
         """Return whether a new run must be created instead of resuming the current one.
 
         A new run is opened when there is no previous run, or when the current
         run is marked as ``pending_create`` (set by ``autosubmit create``).
-        Otherwise the current run is resumed with the same run id.
+        Otherwise, the current run is resumed with the same run id.
         """
-        if not current_experiment_run_dc:
-            return True
         return bool(getattr(current_experiment_run_dc, "pending_create", 0))
 
     def set_pending_create(self, value: int) -> None:
@@ -395,8 +368,8 @@ class ExperimentHistory:
         except Exception as exp:
             Log.debug(f'Historical Database error: {str(exp)} {traceback.format_exc()}')
 
-    def update_counts_on_experiment_run_dc(self, current_experiment_run_dc: ExperimentRun, job_list: "list[Job] | None" = None,
-                                           status_counts: "dict[str, int] | None" = None) -> ExperimentRun:
+    def update_counts_on_experiment_run_dc(self, current_experiment_run_dc: ExperimentRun, job_list: list['Job'] | None = None,
+                                           status_counts: dict[str, int] | None = None) -> ExperimentRun:
         """Updates the counts of the run from the given ``status_counts`` and returns the updated row.
 
         :param current_experiment_run_dc: the run to update.
@@ -408,12 +381,12 @@ class ExperimentHistory:
         """
         if status_counts is None:
             status_counts = self.get_status_counts_from_job_list(job_list)
-        current_experiment_run_dc.completed = status_counts[HUtils.SupportedStatus.COMPLETED]
-        current_experiment_run_dc.failed = status_counts[HUtils.SupportedStatus.FAILED]
-        current_experiment_run_dc.queuing = status_counts[HUtils.SupportedStatus.QUEUING]
-        current_experiment_run_dc.submitted = status_counts[HUtils.SupportedStatus.SUBMITTED]
-        current_experiment_run_dc.running = status_counts[HUtils.SupportedStatus.RUNNING]
-        current_experiment_run_dc.suspended = status_counts[HUtils.SupportedStatus.SUSPENDED]
+        current_experiment_run_dc.completed = status_counts[hutils.SupportedStatus.COMPLETED]
+        current_experiment_run_dc.failed = status_counts[hutils.SupportedStatus.FAILED]
+        current_experiment_run_dc.queuing = status_counts[hutils.SupportedStatus.QUEUING]
+        current_experiment_run_dc.submitted = status_counts[hutils.SupportedStatus.SUBMITTED]
+        current_experiment_run_dc.running = status_counts[hutils.SupportedStatus.RUNNING]
+        current_experiment_run_dc.suspended = status_counts[hutils.SupportedStatus.SUSPENDED]
         current_experiment_run_dc.total = status_counts["TOTAL"]
         return self.manager.update_experiment_run_dc_by_id(current_experiment_run_dc)
 
@@ -424,64 +397,88 @@ class ExperimentHistory:
             return self.manager.update_experiment_run_dc_by_id(current_experiment_run_dc)
         return None
 
-    def create_new_experiment_run(self, chunk_unit: str = "NA", chunk_size: int = 0, current_config: str = "",
-                                  job_list: "list[Job] | None" = None,
-                                  status_counts: "dict[str, int] | None" = None) -> ExperimentRun:
+    def create_new_experiment_run(
+            self,
+            chunk_unit: str = "NA",
+            chunk_size: int = 0,
+            current_config: str = "",
+            job_list: list['Job'] | None = None,
+            status_counts: dict[str, int] | None = None
+    ) -> ExperimentRun:
         """Create a new ``experiment_run`` row, also writing the finish timestamp of the previous run.
 
+        :param current_config:
+        :param chunk_size:
+        :param chunk_unit:
         :param job_list: the jobs of the experiment as a plain list.
         :param status_counts: optional pre-computed status counts (e.g. from the
             complete jobs database). When omitted they are computed from ``job_list``.
         """
         self.finish_current_experiment_run()
-        return self._create_new_experiment_run_dc_with_counts(chunk_unit=chunk_unit, chunk_size=chunk_size,
-                                                              current_config=current_config, job_list=job_list,
-                                                              status_counts=status_counts)
+        return self._create_new_experiment_run_dc_with_counts(
+            chunk_unit=chunk_unit,
+            chunk_size=chunk_size,
+            current_config=current_config,
+            job_list=job_list,
+           status_counts=status_counts
+        )
 
-    def _create_new_experiment_run_dc_with_counts(self, chunk_unit: str, chunk_size: int, current_config: str = "",
-                                                  job_list: "list[Job] | None" = None,
-                                                  status_counts: "dict[str, int] | None" = None) -> ExperimentRun:
-        """ Create new experiment_run row and return the new Models.ExperimentRun data class from database. """
+    def _create_new_experiment_run_dc_with_counts(
+            self, chunk_unit: str,
+            chunk_size: int,
+            current_config: str = "",
+            job_list: list['Job'] | None = None,
+            status_counts: dict[str, int] | None = None
+    ) -> ExperimentRun:
+        """ Create new experiment_run row and return the new models.ExperimentRun data class from database. """
         if status_counts is None:
             status_counts = self.get_status_counts_from_job_list(job_list)
-        experiment_run_dc = ExperimentRun(0,
-                                          chunk_unit=chunk_unit,
-                                          chunk_size=chunk_size,
-                                          metadata=current_config,
-                                          start=int(time()),
-                                          completed=status_counts[HUtils.SupportedStatus.COMPLETED],
-                                          total=status_counts["TOTAL"],
-                                          failed=status_counts[HUtils.SupportedStatus.FAILED],
-                                          queuing=status_counts[HUtils.SupportedStatus.QUEUING],
-                                          running=status_counts[HUtils.SupportedStatus.RUNNING],
-                                          submitted=status_counts[HUtils.SupportedStatus.SUBMITTED],
-                                          suspended=status_counts[HUtils.SupportedStatus.SUSPENDED])
+        experiment_run_dc = ExperimentRun(
+            0,
+            chunk_unit=chunk_unit,
+            chunk_size=chunk_size,
+            metadata=current_config,
+            start=int(time()),
+            completed=status_counts[hutils.SupportedStatus.COMPLETED],
+            total=status_counts["TOTAL"],
+            failed=status_counts[hutils.SupportedStatus.FAILED],
+            queuing=status_counts[hutils.SupportedStatus.QUEUING],
+            running=status_counts[hutils.SupportedStatus.RUNNING],
+            submitted=status_counts[hutils.SupportedStatus.SUBMITTED],
+            suspended=status_counts[hutils.SupportedStatus.SUSPENDED]
+        )
         return self.manager.register_experiment_run_dc(experiment_run_dc)
 
-    def detect_changes_in_job_list(self, job_list: "list[Job]"):
+    def detect_changes_in_job_list(self, job_list: list['Job']) -> list['Job']:
         """ Detect changes in job_list compared to the current contents of job_data table. Returns a list of JobData data classes where the status of each item is the new status."""
         job_name_to_job = {str(job.name): job for job in job_list}
         current_job_data_dcs = self.manager.get_all_last_job_data_dcs()
         differences = []
         for job_dc in current_job_data_dcs:
-            if job_dc.job_name in job_name_to_job:
-                if job_dc.status != job_name_to_job[job_dc.job_name].status_str:
-                    _TERMINAL_STATUSES = {"COMPLETED", "FAILED"}
-                    if not (job_dc.status in _TERMINAL_STATUSES and job_name_to_job[
-                        job_dc.job_name].status_str not in _TERMINAL_STATUSES):
-                        # If the job is not changing from a finalized status to a starting status
-                        job_dc.status = job_name_to_job[job_dc.job_name].status_str
-                        differences.append(job_dc)
+            if (
+                job_dc.job_name in job_name_to_job
+                and job_dc.status != job_name_to_job[job_dc.job_name].status_str
+            ):
+                _TERMINAL_STATUSES = {"COMPLETED", "FAILED"}
+                if not (
+                        job_dc.status in _TERMINAL_STATUSES
+                        and job_name_to_job[job_dc.job_name].status_str not in _TERMINAL_STATUSES
+                ):
+                    # If the job is not changing from a finalized status to a starting status
+                    job_dc.status = job_name_to_job[job_dc.job_name].status_str
+                    differences.append(job_dc)
         return differences
 
-    def _get_defined_rowtype(self, code):
+    @staticmethod
+    def _get_defined_rowtype(code: int | None):
         if code:
             return code
         else:
-            return Models.RowType.NORMAL
+            return models.RowType.NORMAL
 
-    def _get_defined_queue_name(self, wrapper_queue, wrapper_code, qos):
-        if wrapper_code and wrapper_code > 2 and wrapper_queue is not None and len(str(wrapper_queue)) > 0:
+    @staticmethod
+    def _get_defined_queue_name(wrapper_queue: str | None, wrapper_code: int | None, qos):
+        if wrapper_code and wrapper_code > 2 and wrapper_queue and len(wrapper_queue) > 0:
             return wrapper_queue
         return qos
 
@@ -494,16 +491,17 @@ class ExperimentHistory:
         else:
             return max_counter
 
-    def get_status_counts_from_job_list(self, job_list: "list[Job] | None" = None) -> dict[str, int]:
+    @staticmethod
+    def get_status_counts_from_job_list(job_list: list['Job'] | None = None) -> dict[str, int]:
         """Return dict with keys COMPLETED, FAILED, QUEUING, SUBMITTED, RUNNING, SUSPENDED, TOTAL."""
         job_list = job_list or []
         result = {
-            HUtils.SupportedStatus.COMPLETED: 0,
-            HUtils.SupportedStatus.FAILED: 0,
-            HUtils.SupportedStatus.QUEUING: 0,
-            HUtils.SupportedStatus.SUBMITTED: 0,
-            HUtils.SupportedStatus.RUNNING: 0,
-            HUtils.SupportedStatus.SUSPENDED: 0,
+            hutils.SupportedStatus.COMPLETED: 0,
+            hutils.SupportedStatus.FAILED: 0,
+            hutils.SupportedStatus.QUEUING: 0,
+            hutils.SupportedStatus.SUBMITTED: 0,
+            hutils.SupportedStatus.RUNNING: 0,
+            hutils.SupportedStatus.SUSPENDED: 0,
         }
 
         for job in job_list:
@@ -533,7 +531,7 @@ class ExperimentHistory:
         return self.manager.update_job_data_values(job_name, fail_count, start, finish)
 
 
-def get_historical_database(expid, job_list, as_conf):
+def get_historical_database(expid: str, job_list: 'JobList', as_conf: 'AutosubmitConfig'):
     """Get the historical database for the experiment.
 
     :param expid: a string with the experiment id
