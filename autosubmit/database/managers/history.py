@@ -176,9 +176,12 @@ class SqlAlchemyExperimentHistoryDbManager(SchemaVersionedManager):
             self._set_schema_version(conn)
             # TODO(#2647,#1286): implement the SQLite -> PostgreSQL data migration.
 
-    def get_experiment_run_dc_with_max_id(self) -> ExperimentRun:
-        run = self._get_experiment_run_with_max_id()
-        return ExperimentRun.from_model(run)
+    def get_experiment_run_dc_with_max_id(self) -> ExperimentRun | None:
+        try:
+            run = self._get_experiment_run_with_max_id()
+            return ExperimentRun.from_model(run)
+        except Exception:
+            return None
 
     def get_experiment_run_dc_with_max_id_or_none(self) -> ExperimentRun | None:
         """Get Current (latest) ExperimentRun data class, or None if not available."""
