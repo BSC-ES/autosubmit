@@ -79,6 +79,7 @@ class BasicConfig:
     CUSTOM_PLATFORMS_PATH = ""
     DEFAULT_JOBS_CONF = ""
     SMTP_SERVER = ""
+    ATTACHMENT = ''
     MAIL_FROM = ""
     ALLOWED_HOSTS: str | dict = ""
     DENIED_HOSTS: str | dict = ""
@@ -131,7 +132,7 @@ class BasicConfig:
         return BasicConfig.expid_tmp_dir(exp_id).joinpath("autosubmit.lock")
 
     @staticmethod
-    def expid_log_dir(exp_id):
+    def expid_log_dir(exp_id) -> Path:
         return BasicConfig.expid_tmp_dir(exp_id).joinpath(f"LOG_{exp_id}")
 
     @staticmethod
@@ -185,6 +186,8 @@ class BasicConfig:
             BasicConfig.DEFAULT_JOBS_CONF = parser.get("conf", "jobs")
         if parser.has_option("mail", "smtp_server"):
             BasicConfig.SMTP_SERVER = parser.get("mail", "smtp_server")
+        if parser.has_option('mail', 'attachment'):
+            BasicConfig.ATTACHMENT = parser.get('mail', 'attachment')
         if parser.has_option("mail", "mail_from"):
             BasicConfig.MAIL_FROM = parser.get("mail", "mail_from")
         if parser.has_option("hosts", "authorized"):
