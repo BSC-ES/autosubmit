@@ -133,14 +133,14 @@ def test_handle_start_time_now(frozen_clock, mocker):
     'ids,return_list_value,result',
     [
         (None, [''], []),
-        ('', [''], AutosubmitCritical),
+        ('', [''], []),
         (_EXPID, ['a001'], AutosubmitCritical),
         (_EXPID, [_EXPID], [_EXPID]),
         (f'{_EXPID} a001', [_EXPID, 'a001'], [_EXPID, 'a001']),
         (f'{_EXPID} a001', [_EXPID, 'a001', 'a002'], [_EXPID, 'a001']),
     ], ids=[
         'None',
-        'expected AScritical members',
+        'expected None members',
         'expected AScritical run_members',
         'one ids',
         'multiple sent ids',
