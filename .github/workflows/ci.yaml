@@ -375,7 +375,7 @@ jobs:
       - name: Set up Python
         uses: actions/setup-python@v7
         with:
-          python-version: ${{ matrix.python-version }}
+          python-version: "3.12"
 
       - name: Install dependencies
         run: |
@@ -401,9 +401,6 @@ jobs:
 
       - name: Integration tests
         run: |
-          Xvfb :99 -screen 0 1024x768x24 -ac &
-          export DISPLAY=:99
-
           pytest -x \
             --cov=autosubmit \
             --cov-config=.coveragerc \
@@ -608,6 +605,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Download coverage artifacts
         uses: actions/download-artifact@v8

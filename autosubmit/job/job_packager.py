@@ -291,7 +291,7 @@ class JobPackager:
         """Build a set of wrapped section names from the raw wrapper config.
 
         :param jobs_in_wrapper: Raw wrapper sections configuration.
-        :return: Set of uppercase section names that belong to some wrapper.: set[str]
+        :return: Set of uppercase section names that belong to some wrapper.
         """
         wrapped = set()
         if isinstance(jobs_in_wrapper, dict):
