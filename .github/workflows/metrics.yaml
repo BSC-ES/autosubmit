@@ -76,6 +76,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e .[all]
 
+      - name: Show coverage dependencies
+        run: |
+          python - <<'PY'
+          from importlib.metadata import version
+
+          for package in ("pytest-cov", "coverage", "pytest-xdist"):
+              print(f"{package}: {version(package)}")
+          PY
+
       - name: Get Autosubmit version
         id: autosubmit_version
         run: |
@@ -136,6 +145,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .[all]
+
+      - name: Show coverage dependencies
+        run: |
+          python - <<'PY'
+          from importlib.metadata import version
+
+          for package in ("pytest-cov", "coverage", "pytest-xdist"):
+              print(f"{package}: {version(package)}")
+          PY
 
       - name: Download artifacts
         uses: actions/download-artifact@v8
@@ -216,6 +234,15 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -e .[all]
+
+      - name: Show coverage dependencies
+        run: |
+          python - <<'PY'
+          from importlib.metadata import version
+
+          for package in ("pytest-cov", "coverage", "pytest-xdist"):
+              print(f"{package}: {version(package)}")
+          PY
 
       - name: Download artifacts
         uses: actions/download-artifact@v8
