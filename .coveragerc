@@ -19,6 +19,8 @@ omit =
     autosubmit/job/template/common.py
 source =
     autosubmit
+    */autosubmit
+    /home/runner/work/autosubmit/autosubmit/autosubmit
 timid = False
 parallel = True
 sigterm = True
