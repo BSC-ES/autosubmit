@@ -59,6 +59,61 @@ if TYPE_CHECKING:
 _DEPENDENCY_CHARS = "-+*["
 """Characters to check the dependency of a job"""
 
+_DYNAMIC_VAR_PATTERN = r"%[a-zA-Z0-9_.-]+(?:\^\^|,,)?%"
+"""Regex matching dynamic placeholders with optional ``^^`` or ``,,`` case modifiers."""
+
+_SPECIAL_DYNAMIC_VAR_PATTERN = r"%\^[a-zA-Z0-9_.-]+(?:\^\^|,,)?%"
+"""Regex matching deferred ``%^...%`` placeholders with optional ``^^`` or ``,,`` case modifiers."""
+
+
+def _split_commas_outside_placeholders(value: str) -> list[str]:
+    """Split a string on commas that are not inside ``%...%`` placeholders.
+
+    Preserves lowercase placeholder modifiers such as ``%VAR,,%`` when
+    splitting comma-separated configuration lists.
+
+    :param value: Configuration string to split.
+    :return: Substrings split on commas outside placeholders.
+    """
+    if "," not in value:
+        return [value]
+    placeholder_spans = [match.span() for match in REFERENCE_PATTERN.finditer(value)]
+    if not placeholder_spans:
+        return value.split(",")
+
+    parts: list[str] = []
+    start = 0
+    span_idx = 0
+    for idx, char in enumerate(value):
+        if char != ",":
+            continue
+        while (
+            span_idx < len(placeholder_spans)
+            and placeholder_spans[span_idx][1] <= idx
+        ):
+            span_idx += 1
+        if (
+            span_idx < len(placeholder_spans)
+            and placeholder_spans[span_idx][0] <= idx < placeholder_spans[span_idx][1]
+        ):
+            continue
+        parts.append(value[start:idx])
+        start = idx + 1
+    parts.append(value[start:])
+    return parts
+
+
+def _split_comma_or_space(value: str) -> list[str]:
+    """Split a string on commas outside placeholders, falling back to spaces.
+
+    :param value: Configuration string containing comma- or space-separated entries.
+    :return: List of separated entries.
+    """
+    comma_parts = _split_commas_outside_placeholders(value)
+    if len(comma_parts) > 1:
+        return comma_parts
+    return value.split(" ")
+
 
 class AutosubmitConfig:
     """Class to handle experiment configuration coming from a file or database.
@@ -494,14 +549,15 @@ class AutosubmitConfig:
         if isinstance(jobs_in_wrapper, str):
             # if it is a list in string format (due to "%" in the string).
             if "[" in jobs_in_wrapper:
-                jobs_in_wrapper = (
+                stripped = (
                     jobs_in_wrapper.strip("[]")
                     .replace("'", "")
                     .replace(" ", "")
-                    .replace(",", " ")
                 )
-            if "," in jobs_in_wrapper:
-                jobs_in_wrapper = jobs_in_wrapper.split(",")
+                jobs_in_wrapper = " ".join(_split_commas_outside_placeholders(stripped))
+            comma_parts = _split_commas_outside_placeholders(jobs_in_wrapper)
+            if len(comma_parts) > 1:
+                jobs_in_wrapper = comma_parts
             elif "&" in jobs_in_wrapper:
                 jobs_in_wrapper = jobs_in_wrapper.split("&")
             else:
@@ -579,8 +635,9 @@ class AutosubmitConfig:
         notify_on = data_fixed["JOBS"][job_section].get("NOTIFY_ON", "")
         if notify_on:
             if type(notify_on) is str:
-                if "," in notify_on:
-                    notify_on = notify_on.split(",")
+                comma_parts = _split_commas_outside_placeholders(notify_on)
+                if len(comma_parts) > 1:
+                    notify_on = comma_parts
                 else:
                     notify_on = notify_on.split()
             data_fixed["JOBS"][job_section]["NOTIFY_ON"] = [
@@ -786,13 +843,8 @@ class AutosubmitConfig:
         :param files: list or string of files
         :return: if files are written as str return a list of files
         """
-        if type(files) is str:
-            if "," in files:
-                files = files.split(",")
-            elif " " in files:
-                files = files.split(" ")
-            else:
-                files = [files]
+        if isinstance(files, str):
+            return _split_comma_or_space(files)
         return files
 
     def dict_replace_value(
@@ -905,29 +957,18 @@ class AutosubmitConfig:
             # Check if directive is a dictionary
             if type(custom_conf_directive) is not dict:
                 if type(custom_conf_directive) is str and custom_conf_directive != "":
-                    if "," in custom_conf_directive:
-                        filenames_to_load["PRE"] = custom_conf_directive.split(",")
-                    else:
-                        filenames_to_load["PRE"] = custom_conf_directive.split(" ")
+                    filenames_to_load["PRE"] = _split_comma_or_space(
+                        custom_conf_directive
+                    )
             else:
                 if custom_conf_directive.get("PRE", "") != "":
-                    if "," in custom_conf_directive["PRE"]:
-                        filenames_to_load["PRE"] = custom_conf_directive["PRE"].split(
-                            ","
-                        )
-                    else:
-                        filenames_to_load["PRE"] = custom_conf_directive["PRE"].split(
-                            " "
-                        )
+                    filenames_to_load["PRE"] = _split_comma_or_space(
+                        custom_conf_directive["PRE"]
+                    )
                 if custom_conf_directive.get("POST", "") != "":
-                    if "," in custom_conf_directive["POST"]:
-                        filenames_to_load["POST"] = custom_conf_directive["POST"].split(
-                            ","
-                        )
-                    else:
-                        filenames_to_load["POST"] = custom_conf_directive["POST"].split(
-                            " "
-                        )
+                    filenames_to_load["POST"] = _split_comma_or_space(
+                        custom_conf_directive["POST"]
+                    )
         aux_filenames_to_load = filenames_to_load.copy()
         for file_to_load in aux_filenames_to_load["PRE"]:
             if file_to_load in self.current_loaded_files:
@@ -974,7 +1015,10 @@ class AutosubmitConfig:
             for for_section, for_values in for_sections.items():
                 if not isinstance(for_values[0], dict):
                     for_values = str(for_values).strip("[]")
-                    for_values = [v.strip("' ") for v in for_values.split(",")]
+                    for_values = [
+                        v.strip("' ")
+                        for v in _split_commas_outside_placeholders(for_values)
+                    ]
                 for_sections[for_section] = for_values
             for name_index in range(len(for_sections["NAME"])):
                 section_ending_name = (
@@ -1126,7 +1170,7 @@ class AutosubmitConfig:
 
         :returns: A tuple containing the dynamic variables, the regex pattern, and the start index.
         """
-        return copy.deepcopy(self.dynamic_variables), r"%[a-zA-Z0-9_.-]*(\^\^|,,)?%", 1
+        return copy.deepcopy(self.dynamic_variables), _DYNAMIC_VAR_PATTERN, 1
 
     def _process_dynamic_variables(
         self,
@@ -1218,10 +1262,11 @@ class AutosubmitConfig:
             key = str(key)
             matches = list(re.finditer(pattern, key, flags=re.IGNORECASE))[::-1]
             if in_the_end and "^" in key:
-                pattern_special_variables = r"%\^[a-zA-Z0-9_.-]*(\^\^|,,)?%"
                 matches.extend(
                     list(
-                        re.finditer(pattern_special_variables, key, flags=re.IGNORECASE)
+                        re.finditer(
+                            _SPECIAL_DYNAMIC_VAR_PATTERN, key, flags=re.IGNORECASE
+                        )
                     )[::-1]
                 )
             for match in matches:
@@ -1333,21 +1378,15 @@ class AutosubmitConfig:
         if for_keys is None:
             for_keys = []
         for key, val in data.items():
-            # Placeholders variables
-            # Pattern to search a string starting with % and ending with % allowing the chars [],._ to exist in the middle
-            dynamic_var_pattern = "%[a-zA-Z0-9_.-]*%"
-            # Pattern to search a string starting with %^ and ending with %
-            special_dynamic_var_pattern = "%\\^[a-zA-Z0-9_.-]*%"
-
             if not isinstance(val, collections.abc.Mapping):
                 if (
-                    re.search(dynamic_var_pattern, str(val), flags=re.IGNORECASE)
+                    re.search(_DYNAMIC_VAR_PATTERN, str(val), flags=re.IGNORECASE)
                     is not None
                 ):
                     self.dynamic_variables[long_key + key] = val
                 elif (
                     re.search(
-                        special_dynamic_var_pattern, str(val), flags=re.IGNORECASE
+                        _SPECIAL_DYNAMIC_VAR_PATTERN, str(val), flags=re.IGNORECASE
                     )
                     is not None
                 ):
@@ -1364,7 +1403,7 @@ class AutosubmitConfig:
                         for_values = for_values.replace("'", "")
                         if (
                             re.search(
-                                dynamic_var_pattern, for_values, flags=re.IGNORECASE
+                                _DYNAMIC_VAR_PATTERN, for_values, flags=re.IGNORECASE
                             )
                             is not None
                         ):
