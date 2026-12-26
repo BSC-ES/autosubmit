@@ -88,3 +88,17 @@ def test_exit_from_error_logs_user_error_traceback_only_at_debug(mocker):
     mocked_log.critical.assert_called_once_with("Job not found [eCode=7011]")
     mocked_log.debug.assert_called_once()
     assert "Traceback" in mocked_log.debug.call_args.args[0]
+
+
+def test_exit_from_error_does_not_print_user_traceback_if_debug_logging_fails(mocker):
+    mocked_log = mocker.patch("autosubmit.scripts._args.Log")
+    mocked_log.debug.side_effect = RuntimeError("debug logger unavailable")
+    mocked_print = mocker.patch("autosubmit.scripts._args.print")
+
+    try:
+        raise AutosubmitUserError("Job not found", 7011)
+    except AutosubmitUserError as error:
+        assert exit_from_error(error) == 7011
+
+    mocked_log.critical.assert_called_once_with("Job not found [eCode=7011]")
+    mocked_print.assert_not_called()

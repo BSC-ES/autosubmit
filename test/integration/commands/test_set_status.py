@@ -466,6 +466,21 @@ def test_set_status_filter_chunks_invalid_section_raises_validation_error(as_exp
 
 
 @pytest.mark.parametrize(
+    "job_filter, diagnostic",
+    [
+        ("  ", "Empty input. No changes performed."),
+        ("job[1] job[2]", "Perhaps you were trying to use -fc instead."),
+    ],
+)
+def test_set_status_rejects_bad_job_filter_input(as_exp, job_filter, diagnostic):
+    with pytest.raises(AutosubmitCritical) as exc_info:
+        do_setstatus(as_exp, fl=job_filter, target="COMPLETED")
+
+    assert exc_info.value.code == 7011
+    assert diagnostic in exc_info.value.trace
+
+
+@pytest.mark.parametrize(
     "invalid_job_pattern",
     [
         "9999_20200101_fc0_1_1_LOCALJOB",
