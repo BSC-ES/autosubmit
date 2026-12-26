@@ -213,6 +213,21 @@ def test_key_error_raise(autosubmit_config: 'AutosubmitConfigFactory'):
     assert as_conf.get_platform() == "DUMMY"
 
 
+def test_missing_main_platform_warning(autosubmit_config: "AutosubmitConfigFactory", mocker) -> None:
+    """A minimal experiment need not have a separate platforms file."""
+    as_conf = autosubmit_config(expid=_EXPID, experiment_data={"DEFAULT": {"HPCARCH": "CLUSTER"}})
+    job_list = mocker.Mock()
+    job_list.get_date_list.return_value = []
+    warning = mocker.patch("autosubmit.config.configcommon.Log.warning")
+
+    as_conf.set_platform_parameters(job_list, {})
+
+    warning.assert_called_once()
+    message = warning.call_args.args[0]
+    assert "CLUSTER" in message
+    assert "platforms.yml" not in message
+
+
 @pytest.mark.parametrize(
     'error,expected',
     [

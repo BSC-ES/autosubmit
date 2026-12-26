@@ -3356,13 +3356,13 @@ class AutosubmitConfig:
         :param platforms: Dictionary of platforms related to the experiment.
         """
         Log.debug("Loading HPC parameters...")
-        # Platform = from DEFAULT.HPCARCH, e.g. marenostrum4
-        if self.get_platform() not in platforms:
-            # TODO: What if you have a minimal configuration experiment?
-            #       https://github.com/BSC-ES/autosubmit/issues/3201
-            Log.warning("Main platform is not defined in platforms.yml")
+        main_platform = self.get_platform()
+        if main_platform not in platforms:
+            Log.warning(
+                f"Main platform '{main_platform}' is not defined. Check DEFAULT.HPCARCH."
+            )
         else:
-            platform = platforms[self.get_platform()]
+            platform = platforms[main_platform]
             # TODO: Giving self/AutosubmitConfig to platform in the add_parameters below
             #       creates a tight dependency between both, as now Platform is calling
             #       functions from AutosubmitConfig. It'd be better to do that here, so

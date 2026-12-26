@@ -216,12 +216,12 @@ def configure(
         if platforms_conf_path is not None and len(str(platforms_conf_path)) > 0:
             platforms_conf_path = Path(platforms_conf_path).expanduser().resolve()
             if not platforms_conf_path.exists():
-                Log.error("platforms.yml path does not exist.")
+                Log.error(f"Platform configuration file '{platforms_conf_path}' does not exist.")
                 return False
         if jobs_conf_path is not None and len(str(jobs_conf_path)) > 0:
             jobs_conf_path = Path(jobs_conf_path).expanduser().resolve()
             if not os.path.exists(jobs_conf_path):
-                Log.error("jobs.yml path does not exist.")
+                Log.error(f"Job configuration file '{jobs_conf_path}' does not exist.")
                 return False
 
         rc_path: Path = get_rc_path(machine, local)
