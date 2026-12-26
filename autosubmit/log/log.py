@@ -82,6 +82,10 @@ class AutosubmitCritical(Exception):
         return msg
 
 
+class AutosubmitUserError(AutosubmitCritical):
+    """Expected user input error whose traceback belongs in debug logs."""
+
+
 class LogFormatter(logging.Formatter):
     """
     Class to format log output.
@@ -291,7 +295,7 @@ class Log:
                     err_file_handler.setFormatter(LogFormatter(True))
                     Log.log.addHandler(err_file_handler)
                 elif type == 'status':
-                    custom_filter: logging.Filter = StatusFilter()
+                    custom_filter = StatusFilter()
                     file_path = os.path.join(directory, filename)
                     status_file_handler = logging.FileHandler(file_path, 'w')
                     status_file_handler.setLevel(Log.STATUS)
@@ -331,7 +335,7 @@ class Log:
             if type == 'status':
                 while len(Log.log.handlers) > 3:
                     Log.log.handlers.pop()
-                custom_filter: logging.Filter = StatusFilter()
+                custom_filter = StatusFilter()
                 status_file_handler = logging.FileHandler(file_path, 'w')
                 status_file_handler.setLevel(Log.STATUS)
                 status_file_handler.setFormatter(LogFormatter(False))
