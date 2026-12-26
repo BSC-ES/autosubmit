@@ -710,8 +710,8 @@ def run(
                 if save_jobs:
                     job_list.save_jobs()
 
-            for platform in platforms_to_test:
-                platform.try_respawn_log_recovery_process(as_conf)
+            for p in platforms_to_test:
+                p.try_respawn_log_recovery_process(as_conf)
 
             # Check wrappers status and inner jobs
             _, _wrapper_job_changes = check_wrappers(as_conf, job_list, expid)
@@ -1130,12 +1130,15 @@ def recover(
                 job.updated_stats = 0
                 job.log_recovery_call_count = 0
                 job.wrapper_type = None
+                job.begin_new_attempt(persist=save)
+                if save:
+                    job_list.reset_outgoing_edges_satisfied(job.name)
                 Log.info(f"CHANGED job '{job.name}' status to WAITING")
 
-        job_list.check_completed_jobs_after_recovery()
+        job_list.check_completed_jobs_after_recovery(persist=save)
 
         Log.info("Updating the jobs list")
-        job_list.update_list(as_conf)
+        job_list.update_list(as_conf, store_change=save, persist_edges=save)
 
         if save:
             job_list.recover_last_data()

@@ -22,6 +22,10 @@ from autosubmit.database.managers.history import (
     SqlAlchemyExperimentHistoryDbManager,
 )
 from autosubmit.experiment.manage import create
+from autosubmit.helpers.utils import build_and_connect_platform
+from autosubmit.job.job_common import Status
+from autosubmit.job.job_list import load_job_list
+from autosubmit.job.job_packages import JobPackageSimple
 from autosubmit.log.log import Log
 
 
@@ -215,3 +219,67 @@ def test_create_cw_totaljobs_cases(
         assert "TOTALJOBS parameter not found or not strictly positive integer" in warning_text
     if expect_platform_warning:
         assert "PLATFORMS.TEST_SLURM.TOTALJOBS must be greater than 0" in warning_text
+
+
+def test_create_force_removes_stale_checkpoints(autosubmit_exp, general_data):
+    """create -f resets the checkpoint attempt and the next submission removes old files."""
+    config_data = general_data | {
+        "EXPERIMENT": {
+            "DATELIST": "20200101",
+            "MEMBERS": "fc0",
+            "CHUNKSIZEUNIT": "month",
+            "CHUNKSIZE": 1,
+            "NUMCHUNKS": 1,
+            "CALENDAR": "standard",
+        },
+        "JOBS": {
+            "SIM": {
+                "SCRIPT": "echo %AS_CHECKPOINT%",
+                "RUNNING": "once",
+                "WALLCLOCK": "00:10",
+                "PLATFORM": "LOCAL",
+            },
+            "POST": {
+                "SCRIPT": "echo post",
+                "RUNNING": "once",
+                "WALLCLOCK": "00:10",
+                "PLATFORM": "LOCAL",
+                "DEPENDENCIES": {
+                    "SIM": {"STATUS": "RUNNING", "FROM_STEP": 1},
+                },
+            },
+        },
+    }
+    exp = autosubmit_exp(
+        experiment_data=config_data, include_jobs=False, create=True
+    )
+
+    job_list = load_job_list(exp.expid, exp.as_conf, new=False, full_load=True)
+    parent = next(job for job in job_list.get_job_list() if job.section == "SIM")
+    parent.fail_count = 1
+    parent.checkpoint_attempt = 1
+    parent.current_checkpoint_step = 1
+    job_list.dbmanager.save_jobs([parent])
+
+    platform = build_and_connect_platform("LOCAL", exp.as_conf, exp.expid)
+    stale_checkpoint = platform.files_path / f"{parent.name}_CHECKPOINT_1_1"
+    stale_checkpoint.parent.mkdir(parents=True, exist_ok=True)
+    stale_checkpoint.touch()
+
+    create(exp.expid, noplot=True, hide=True, force=True)
+
+    job_list = load_job_list(exp.expid, exp.as_conf, new=False, full_load=True)
+    parent = next(job for job in job_list.get_job_list() if job.section == "SIM")
+    assert parent.fail_count == 0
+    assert parent.checkpoint_attempt == 1
+    assert parent.current_checkpoint_step == 0
+
+    parent.platform = platform
+    parent.update_parameters(exp.as_conf, set_attributes=True, reset_logs=False)
+    package = JobPackageSimple([parent])
+    package.generate_scripts(exp.as_conf)
+
+    assert not stale_checkpoint.exists()
+    parent.status = Status.RUNNING
+    job_list._refresh_checkpoint_steps()
+    assert parent.current_checkpoint_step == 0

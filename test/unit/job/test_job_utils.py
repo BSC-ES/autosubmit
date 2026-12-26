@@ -598,7 +598,7 @@ def test_change_jobs_status_cancel(current_status, new_status, cancel_active, ap
     changes = change_jobs_status([(job, new_status)], cancel_active=cancel_active)
 
     if applied:
-        job.apply_status.assert_called_once_with(new_status)
+        job.apply_status.assert_called_once_with(new_status, persist=True)
         assert changes == {"job": f"{Status.VALUE_TO_KEY[current_status]} -> {Status.VALUE_TO_KEY[new_status]}"}
     else:
         job.apply_status.assert_not_called()
@@ -637,7 +637,7 @@ def test_change_jobs_status_skips_cancel_for_invalid_id(invalid_id, mocker):
     changes = change_jobs_status([(job, Status.WAITING)])
 
     job.platform.cancel_jobs.assert_not_called()
-    job.apply_status.assert_called_once_with(Status.WAITING)
+    job.apply_status.assert_called_once_with(Status.WAITING, persist=True)
     assert job.name in changes
 
 
@@ -650,6 +650,15 @@ def test_change_jobs_status_keeps_applying_status_on_cancel_failure(mocker):
 
     changes = change_jobs_status([(job, Status.WAITING)])
 
-    job.apply_status.assert_called_once_with(Status.WAITING)
+    job.apply_status.assert_called_once_with(Status.WAITING, persist=True)
     assert job.name in changes
     assert mock_warning.call_count == 1
+
+
+def test_change_jobs_status_forwards_persist_to_apply_status(mocker):
+    """A dry run forwards persist=False when applying the status."""
+    job = _create_job_mock({"name": "job", "status": Status.COMPLETED}, mocker)
+
+    change_jobs_status([(job, Status.WAITING)], persist=False)
+
+    job.apply_status.assert_called_once_with(Status.WAITING, persist=False)

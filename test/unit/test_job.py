@@ -24,7 +24,7 @@ from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from textwrap import dedent
-from unittest.mock import MagicMock, Mock  # type: ignore
+from unittest.mock import MagicMock, Mock, call  # type: ignore
 
 import pytest
 from bscearth.utils.date import date2str
@@ -701,6 +701,85 @@ def test_apply_status_resets_attempt_state_for_rerunnable(new_status):
     assert job.id is None
 
 
+def _make_local_platform(tmp_path):
+    platform = LocalPlatform(
+        expid="t001",
+        name="local",
+        config={"LOCAL_ROOT_DIR": str(tmp_path), "LOCAL_TMP_DIR": "tmp"},
+    )
+    platform.connected = True
+    platform.serial_platform = platform
+    return platform
+
+
+def _local_checkpoint_platform(tmp_path):
+    log_dir = tmp_path / "t001" / "tmp" / "LOG_t001"
+    log_dir.mkdir(parents=True)
+    return log_dir
+
+
+def test_begin_new_attempt_removes_only_reached_checkpoints(tmp_path):
+    """A new attempt removes only checkpoint files up to the reached step, not max_step."""
+    log_dir = _local_checkpoint_platform(tmp_path)
+    for step in range(1, 4):
+        (log_dir / f"parent_CHECKPOINT_1_{step}").touch()
+    job = Job("parent", 1, Status.RUNNING, 0)
+    job.checkpoint_attempt = 1
+    job.current_checkpoint_step = 2
+    job.max_checkpoint_step = 50
+    job.platform = _make_local_platform(tmp_path)
+
+    job.begin_new_attempt()
+
+    assert job.checkpoint_attempt == 2
+    assert job.current_checkpoint_step == 0
+    assert not (log_dir / "parent_CHECKPOINT_1_1").exists()
+    assert not (log_dir / "parent_CHECKPOINT_1_2").exists()
+    assert (log_dir / "parent_CHECKPOINT_1_3").exists()
+
+
+def test_begin_new_attempt_skips_checkpoint_removal_when_no_step_reached(tmp_path):
+    """A previous attempt that reached no checkpoint performs no remote deletes."""
+    log_dir = _local_checkpoint_platform(tmp_path)
+    orphan = log_dir / "parent_CHECKPOINT_1_1"
+    orphan.touch()
+    job = Job("parent", 1, Status.FAILED, 0)
+    job.checkpoint_attempt = 1
+    job.current_checkpoint_step = 0
+    job.max_checkpoint_step = 10
+    job.platform = _make_local_platform(tmp_path)
+
+    job.begin_new_attempt()
+
+    assert job.checkpoint_attempt == 2
+    assert orphan.exists()
+
+
+@pytest.mark.parametrize("persist", [True, False], ids=["persist", "dry-run"])
+def test_apply_status_checkpoint_removal_depends_on_persist(persist):
+    """A dry run does not remove the previous attempt checkpoint files."""
+    job = Job("parent", 1, Status.FAILED, 0)
+    job.checkpoint_attempt = 1
+    job.current_checkpoint_step = 2
+    job.max_checkpoint_step = 2
+    platform = MagicMock()
+    platform.connected = True
+    platform.serial_platform = platform
+    job.platform = platform
+
+    job.apply_status(Status.READY, persist=persist)
+
+    assert job.checkpoint_attempt == 2
+    assert job.current_checkpoint_step == 0
+    if persist:
+        assert platform.remove_checkpoint_file.call_args_list == [
+            call("parent_CHECKPOINT_1_1", warn_missing=False),
+            call("parent_CHECKPOINT_1_2", warn_missing=False),
+        ]
+    else:
+        platform.remove_checkpoint_file.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "new_status",
     [Status.COMPLETED, Status.FAILED, Status.SKIPPED, Status.QUEUING],
@@ -1176,17 +1255,15 @@ def test_sub_job_manager(load_wrapper, tmp_path):
             "e_to": "a000_20000101_fc0_1_WRAPPED",
             "e_from": "a000_20000101_fc0_2_WRAPPED",
             "from_step": "0",
-            "min_trigger_status": "COMPLETED",
-            "completion_status": "WAITING",
-            "fail_ok": False
+            "accepted_statuses": "COMPLETED",
+            "is_satisfied": False
         },
         {
             "e_to": "a000_20000101_fc0_1_WRAPPED",
             "e_from": "a000_20000101_fc0_3_WRAPPED",
             "from_step": "0",
-            "min_trigger_status": "COMPLETED",
-            "completion_status": "WAITING",
-            "fail_ok": False
+            "accepted_statuses": "COMPLETED",
+            "is_satisfied": False
         },
     ]
 
@@ -2012,7 +2089,7 @@ def test_update_job_parameters(autosubmit_config, experiment_data):
                 'CHUNK_START_HOUR': '00', 'CHUNK_START_MONTH': '08', 'CHUNK_START_YEAR': '2023',
                 'DAY_BEFORE': '20230814',
                 'DELAY': None, 'DELAY_RETRIALS': None, 'DELETE_WHEN_EDGELESS': True, 'EXPORT': 'none',
-                'FAIL_COUNT': '0',
+                'FAIL_COUNT': '0', 'CHECKPOINT_ATTEMPT': '0',
                 'FREQUENCY': None, 'JOBNAME': 'test_job', 'JOB_DEPENDENCIES': [], 'LDATE': '20230815',
                 'MEMBER': 'fc00', 'NUMMEMBERS': 0,
                 'PACKED': False, 'PREV': '0', 'PROJECT_TYPE': 'none', 'RETRIALS': 0, 'RUN_DAYS': '1',

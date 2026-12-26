@@ -50,6 +50,13 @@ def _job_data_db(expid: str) -> Path:
     return Path(BasicConfig.LOCAL_ROOT_DIR) / "metadata/data" / f"job_data_{expid}.db"
 
 
+def _job_list_statuses(expid: str) -> dict[str, str]:
+    """Return the stored status per job name from the experiment job list database."""
+    db_path = Path(BasicConfig.LOCAL_ROOT_DIR) / expid / "db" / "job_list.db"
+    with sqlite3.connect(db_path) as conn:
+        return dict(conn.execute("SELECT name, status FROM jobs").fetchall())
+
+
 def _get_last_run_row(expid: str) -> sqlite3.Row:
     """Return the latest ``experiment_run`` row of an experiment historical database."""
     with sqlite3.connect(_job_data_db(expid)) as conn:
@@ -278,8 +285,8 @@ def test_run_keeps_a_single_run_snapshot_for_edges(
             "SELECT run_id, completed, total FROM experiment_run"
         ).fetchall()
         edges = conn.execute(
-            "SELECT run_id, completion_status, COUNT(*) FROM structure_data "
-            "GROUP BY run_id, completion_status"
+            "SELECT run_id, is_satisfied, COUNT(*) FROM structure_data "
+            "GROUP BY run_id, is_satisfied"
         ).fetchall()
         job_data_run_ids = {
             row[0] for row in conn.execute("SELECT DISTINCT run_id FROM job_data")
@@ -288,8 +295,82 @@ def test_run_keeps_a_single_run_snapshot_for_edges(
     assert len(runs) == 1
     run_id, completed, total = runs[0]
     assert completed == total
-    assert edges == [(run_id, "COMPLETED", 1)]
+    assert edges == [(run_id, 1, 1)]
     assert job_data_run_ids == {run_id}
+
+
+@pytest.mark.parametrize(
+    "p2_script, expected_child_status, expect_failure",
+    [
+        ("exit 1", "COMPLETED", True),
+        ("echo p2", "WAITING", False),
+    ],
+    ids=["p2-fails-child-runs", "p2-succeeds-child-waits"],
+)
+def test_run_child_with_three_parents_start_conditions(
+    autosubmit_exp,
+    prepare_scratch,
+    general_data,
+    p2_script,
+    expected_child_status,
+    expect_failure,
+):
+    """A child with three parents applies every exact STATUS condition."""
+    yaml = YAML(typ="rt")
+    jobs_data = dedent(f"""\
+        CONFIG:
+            RETRIALS: 0
+        EXPERIMENT:
+            NUMCHUNKS: '1'
+        JOBS:
+            P1:
+                SCRIPT: |
+                    echo "p1"
+                PLATFORM: LOCAL
+                RUNNING: once
+            P2:
+                SCRIPT: |
+                    {p2_script}
+                PLATFORM: LOCAL
+                RUNNING: once
+            P3:
+                SCRIPT: |
+                    echo "p3"
+                PLATFORM: LOCAL
+                RUNNING: once
+            CHILD:
+                SCRIPT: |
+                    echo "child"
+                PLATFORM: LOCAL
+                RUNNING: once
+                DEPENDENCIES:
+                    P1:
+                        STATUS: COMPLETED
+                    P2:
+                        STATUS: FAILED
+                    P3:
+                        STATUS: SUCCEEDED
+    """)
+    as_exp = autosubmit_exp(
+        expid="a910",
+        experiment_data=general_data | yaml.load(jobs_data),
+        include_jobs=False,
+        create=True,
+    )
+    prepare_scratch(expid=as_exp.expid)
+    as_exp.as_conf.set_last_as_command("run")
+
+    exit_code = run(expid=as_exp.expid)
+
+    if expect_failure:
+        assert exit_code > 0
+    else:
+        assert exit_code == 0
+    statuses = _job_list_statuses(as_exp.expid)
+    assert statuses[f"{as_exp.expid}_P1"] == "COMPLETED"
+    assert statuses[f"{as_exp.expid}_P2"] == ("FAILED" if expect_failure else "COMPLETED")
+    assert statuses[f"{as_exp.expid}_P3"] == "COMPLETED"
+    assert statuses[f"{as_exp.expid}_CHILD"] == expected_child_status
 
 
 @pytest.mark.parametrize(

@@ -688,6 +688,159 @@ def test_delete_previous_stat_files_by_job_names_removes_matching_stat_files(
     assert not any("t000_OTHER" in c for c in called)
 
 
+_EC_CHECKPOINT_LISTING = (
+    "\n"
+    "malformed line without pipe\n"
+    "t000_INI_CHECKPOINT_1_1|size  5550\n"
+    "t000_INI_CHECKPOINT_2_3|size  5550\n"
+    "t000_SIM_CHECKPOINT_1_1|size  5550\n"
+    "t000_INI2_CHECKPOINT_1_1|size  5550\n"
+    "t000_OTHER_COMPLETED|size  5550\n"
+)
+
+
+def _configure_ec_checkpoint_platform(ec_platform: EcPlatform) -> None:
+    ec_platform.expid = _EXPID
+    ec_platform.remote_log_dir = Path("/scratch/t000/LOG_t000")
+    ec_platform.host = "hpc"
+    ec_platform.del_cmd = "ecaccess-file-delete"
+
+
+def _patch_ec_subprocess(
+    monkeypatch: pytest.MonkeyPatch,
+    dir_listing: str,
+    failing_command: str = "",
+    listing_error: Exception | None = None,
+) -> tuple[list[str], list[str]]:
+    """Stub only the external ecaccess commands and record what would be executed."""
+    import subprocess as sp
+
+    listing_commands: list[str] = []
+    delete_commands: list[str] = []
+
+    def _check_output(command: str, **_) -> bytes:
+        listing_commands.append(command)
+        if listing_error is not None:
+            raise listing_error
+        return dir_listing.encode()
+
+    def _check_call(command: str, **_) -> None:
+        delete_commands.append(command)
+        if failing_command and failing_command in command:
+            raise sp.CalledProcessError(1, command)
+
+    monkeypatch.setattr(sp, "check_output", _check_output)
+    monkeypatch.setattr(sp, "check_call", _check_call)
+    return listing_commands, delete_commands
+
+
+@pytest.mark.parametrize(
+    "job_names, expected_deleted",
+    [
+        (["t000_INI"], {"t000_INI_CHECKPOINT_1_1", "t000_INI_CHECKPOINT_2_3"}),
+        (
+            ["t000_INI", "t000_SIM"],
+            {
+                "t000_INI_CHECKPOINT_1_1",
+                "t000_INI_CHECKPOINT_2_3",
+                "t000_SIM_CHECKPOINT_1_1",
+            },
+        ),
+    ],
+    ids=["single-job", "multiple-jobs"],
+)
+def test_delete_previous_checkpoint_files_by_job_names_removes_matching_files(
+    ec_platform: EcPlatform,
+    monkeypatch: pytest.MonkeyPatch,
+    job_names: list[str],
+    expected_deleted: set[str],
+) -> None:
+    """EcPlatform lists once and deletes only the selected jobs' CHECKPOINT files."""
+    _configure_ec_checkpoint_platform(ec_platform)
+    listing_commands, delete_commands = _patch_ec_subprocess(
+        monkeypatch, _EC_CHECKPOINT_LISTING
+    )
+
+    ec_platform.delete_previous_checkpoint_files_by_job_names(job_names)
+
+    expected_listing = (
+        f"ecaccess-file-dir {ec_platform._ec_retry_flag} "
+        "hpc:/scratch/t000/LOG_t000"
+    )
+    assert listing_commands == [expected_listing]
+    assert set(delete_commands) == {
+        f"ecaccess-file-delete hpc:/scratch/t000/LOG_t000/{filename}"
+        for filename in expected_deleted
+    }
+
+
+@pytest.mark.parametrize(
+    "job_names, remote_log_dir",
+    [
+        ([], Path("/scratch/t000/LOG_t000")),
+        (["t000_INI"], Path("/scratch/other/LOG_other")),
+    ],
+    ids=["empty-job-list", "expid-not-in-log-dir"],
+)
+def test_delete_previous_checkpoint_files_by_job_names_skips_without_work(
+    ec_platform: EcPlatform,
+    monkeypatch: pytest.MonkeyPatch,
+    job_names: list[str],
+    remote_log_dir: Path,
+) -> None:
+    """Empty selections and foreign log dirs do not call ecaccess."""
+    _configure_ec_checkpoint_platform(ec_platform)
+    ec_platform.remote_log_dir = remote_log_dir
+    listing_commands, delete_commands = _patch_ec_subprocess(
+        monkeypatch, _EC_CHECKPOINT_LISTING
+    )
+
+    ec_platform.delete_previous_checkpoint_files_by_job_names(job_names)
+
+    assert listing_commands == []
+    assert delete_commands == []
+
+
+def test_delete_previous_checkpoint_files_by_job_names_continues_after_delete_error(
+    ec_platform: EcPlatform,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing remote delete does not prevent the remaining matches from being deleted."""
+    _configure_ec_checkpoint_platform(ec_platform)
+    listing_commands, delete_commands = _patch_ec_subprocess(
+        monkeypatch,
+        _EC_CHECKPOINT_LISTING,
+        failing_command="t000_INI_CHECKPOINT_1_1",
+    )
+
+    ec_platform.delete_previous_checkpoint_files_by_job_names(["t000_INI"])
+
+    assert len(listing_commands) == 1
+    assert set(delete_commands) == {
+        "ecaccess-file-delete hpc:/scratch/t000/LOG_t000/t000_INI_CHECKPOINT_1_1",
+        "ecaccess-file-delete hpc:/scratch/t000/LOG_t000/t000_INI_CHECKPOINT_2_3",
+    }
+
+
+def test_delete_previous_checkpoint_files_by_job_names_ignores_listing_error(
+    ec_platform: EcPlatform,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failing ecaccess listing is swallowed and attempts no deletes."""
+    _configure_ec_checkpoint_platform(ec_platform)
+    monkeypatch.setattr("autosubmit.platforms.ecplatform.sleep", lambda _: None)
+    listing_commands, delete_commands = _patch_ec_subprocess(
+        monkeypatch,
+        _EC_CHECKPOINT_LISTING,
+        listing_error=OSError("ecaccess unavailable"),
+    )
+
+    ec_platform.delete_previous_checkpoint_files_by_job_names(["t000_INI"])
+
+    assert len(listing_commands) == 3
+    assert delete_commands == []
+
+
 def test_pre_submission_snapshot_called_with_empty_list(
     ec_platform: EcPlatform,
     monkeypatch: pytest.MonkeyPatch,

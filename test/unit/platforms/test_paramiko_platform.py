@@ -832,6 +832,65 @@ def test_get_completed_job_names(tmp_path: Path, mode: str) -> None:
     assert set(job_names) == set(expected_job_names)
 
 
+@pytest.mark.parametrize(
+    "job_names, expected_deleted",
+    [
+        (
+            ["job1"],
+            {"job1_CHECKPOINT_1_1", "job1_CHECKPOINT_2_3"},
+        ),
+        (
+            ["job1", "job2"],
+            {
+                "job1_CHECKPOINT_1_1",
+                "job1_CHECKPOINT_2_3",
+                "job2_CHECKPOINT_1_1",
+            },
+        ),
+        ([], set()),
+    ],
+    ids=["single-job", "multiple-jobs", "empty-job-list"],
+)
+def test_delete_previous_checkpoint_files_by_job_names(
+    tmp_path: Path,
+    job_names: list[str],
+    expected_deleted: set[str],
+) -> None:
+    """LocalPlatform removes all CHECKPOINT files of the selected jobs across attempts."""
+    platform = LocalPlatform(expid='t001', name='local', config={})
+    platform.remote_log_dir = tmp_path / 't001/remote_logs'
+    platform.remote_log_dir.mkdir(parents=True, exist_ok=True)
+    all_files = {
+        'job1_CHECKPOINT_1_1',
+        'job1_CHECKPOINT_2_3',
+        'job2_CHECKPOINT_1_1',
+        'job10_CHECKPOINT_1_1',
+        'job1_STAT_0',
+    }
+    for name in all_files:
+        (platform.remote_log_dir / name).touch()
+
+    platform.delete_previous_checkpoint_files_by_job_names(job_names)
+
+    for name in all_files:
+        assert (platform.remote_log_dir / name).exists() is (name not in expected_deleted)
+
+
+def test_delete_previous_checkpoint_files_by_job_names_skips_when_expid_not_in_log_dir(
+    tmp_path: Path,
+) -> None:
+    """No files are removed when the log dir does not belong to the platform expid."""
+    platform = LocalPlatform(expid='t001', name='local', config={})
+    platform.remote_log_dir = tmp_path / 'other/LOG_other'
+    platform.remote_log_dir.mkdir(parents=True, exist_ok=True)
+    target = platform.remote_log_dir / 'job1_CHECKPOINT_1_1'
+    target.touch()
+
+    platform.delete_previous_checkpoint_files_by_job_names(['job1'])
+
+    assert target.exists()
+
+
 def _make_job(name: str, job_id: str, status: int, platform: ParamikoPlatform) -> Job:
     """Return a minimal Job attached to ``platform``."""
     job = Job(name=name, job_id=job_id, status=status, priority=0)
