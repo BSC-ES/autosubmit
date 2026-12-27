@@ -65,6 +65,7 @@ several bug fixes and enhancements to improve the overall user experience.
 
 **New Features:**
 
+- Preserve the source experiment's HPC when copying with `expid` or `testcase` unless `-H` is specified #3469
 - Allow local project paths to use `~` for the user's home directory #3296 (thanks @fatihcvs)
 - Introduced SQLAlchemy as the main database backend for joblist management, replacing the
   previous pickle-based system. This change allows for better scalability and flexibility in

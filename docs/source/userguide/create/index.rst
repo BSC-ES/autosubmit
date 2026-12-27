@@ -56,13 +56,17 @@ To copy an existing experiment with a new unique identifier:
 
 .. code-block:: bash
 
-    # Copy experiment with default configuration
+    # Copy an experiment, keeping its main HPC platform
+    autosubmit expid -y <EXPID> -d "<Description>"
+
+    # Copy an experiment to a different main HPC platform
     autosubmit expid -y <EXPID> -H <HPCname> -d "<Description>"
 
 Where:
 
 * ``EXPID`` - The experiment identifier to copy from
-* ``HPCname`` - The name of the main HPC platform for the new experiment
+* ``HPCname`` - Optional name of the main HPC platform for the new experiment; if omitted,
+  the source experiment's platform is used
 * ``Description`` - A brief description of the new experiment
 
 .. tip::
@@ -98,6 +102,8 @@ Example:
 
 Create a test case experiment
 -----------------------------
+
+When copying an experiment with ``autosubmit testcase --copy``, you may omit ``-H`` to keep its original HPC.
 
 Test case experiments use a reserved "t" prefix in their experiment ID to distinguish testing suites from production
 runs. They allow you to create experiments with specific configurations for testing purposes.

@@ -34,13 +34,13 @@ from autosubmit.scripts._validation import validate_expid_required_args
 class TestcaseOptions(DefaultOptions):
     """Options for the testcase command."""
 
-    copy: bool
+    copy: str | None
     minimal_configuration: bool
     description: str
     chunks: str
     member: str
     startdate: str
-    HPC: str
+    HPC: str | None
     git_repo: str
     git_branch: str
     git_as_conf: str
@@ -65,7 +65,7 @@ def args_parser() -> ArgumentParser:
     parser.add_argument("-m", "--member", help="Member to run.")
     parser.add_argument("-s", "--stardate", help="Star date to run.")
     parser.add_argument(
-        "-H", "--HPC", required=True, help="HPC to run the experiment on it."
+        "-H", "--HPC", help="HPC to run the experiment on (required unless copying)."
     )
 
     parser.add_argument(
