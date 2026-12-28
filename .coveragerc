@@ -8,12 +8,12 @@ cover_pylib = False
 # So even with multiprocessing, the patched code (from coveragepy) would not
 # be used because of the new interpreter being launched.
 concurrency = thread
+
 disable_warnings =
     trace-changed
     module-not-python
     module-not-imported
-    no-data-collected
-    module-not-measured
+
 omit =
     tests/*
     autosubmit/job/template/common.py
@@ -22,10 +22,11 @@ source =
     */autosubmit
     /home/runner/work/autosubmit/autosubmit/autosubmit
 timid = False
-sigterm = True
 parallel = True
+sigterm = True
 patch =
-  _exit
+    _exit
+    subprocess
 
 [report]
 # Preferred over exclude_lines, already excludes pragma no cover and ... (ellipsis);
@@ -52,7 +53,7 @@ exclude_also =
     # Protocol classes
     class .*\bProtocol\):
 
-fail_under=0
+fail_under = 0
 ignore_errors = False
 omit =
     tests/*
