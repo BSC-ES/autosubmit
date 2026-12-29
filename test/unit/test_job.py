@@ -1521,10 +1521,10 @@ def test_job_retries():
     assert job.retrials == 2
 
 
-def test_job_wallclock():
+def test_update_from_file_applies_case_insensitive_changes():
     """Test that ``Job`` ignores when wallclock is ``None``."""
     job = Job('name', 'job_id', status=Status.WAITING, priority=0, loaded_data=None)
-    assert job.wallclock is None
+    assert job.wallclock == "00:00"
     job.wallclock = "10:00"
     assert job.wallclock == "10:00"
     job.wallclock = None

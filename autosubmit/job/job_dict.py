@@ -21,12 +21,12 @@ from typing import TYPE_CHECKING
 
 from bscearth.utils.date import date2str
 
-from autosubmit.job.job import Job
 from autosubmit.job.job_common import Status
 from autosubmit.log.log import AutosubmitCritical
 
 if TYPE_CHECKING:
     from autosubmit.config.configcommon import AutosubmitConfig
+    from autosubmit.job.job import Job
 
 
 class DicJobs: # Not accurate name, to rename to JobBuilder or something in these lines
@@ -199,7 +199,7 @@ class DicJobs: # Not accurate name, to rename to JobBuilder or something in thes
         chunk: int | None,
         priority: int,
         default_job_type: str,
-        section_data: list[Job],
+        section_data: list['Job'],
     ) -> None:
         """Generate split-specific jobs for the requested section.
 
@@ -586,6 +586,7 @@ class DicJobs: # Not accurate name, to rename to JobBuilder or something in thes
 
     def build_job(self, section: str, priority: int, date: datetime.datetime | None, member: str | None, chunk: int | None,
                   default_job_type: str | None, section_data: list["Job"], splits: int=1, split: int=-1):
+        from autosubmit.job.job import Job
         name = self.experiment_data.get("DEFAULT", {}).get("EXPID", "")
         if date:
             name += f"_{date2str(date, self._date_format)}"

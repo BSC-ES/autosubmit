@@ -121,11 +121,7 @@ def test_experiment_history_db_manager(tmp_path: Path, as_db: str):
 
     # Test job history methods
     # Test job insertion
-    new_job = JobData(
-        _id=0,  # Doesn't matter on insertion
-        job_name="test_job",
-        rowtype=2,
-    )
+    new_job = JobData(_id=0, job_name="test_job", rowtype=2)
 
     for i in range(10):
         new_job.run_id = i + 1
@@ -173,11 +169,7 @@ def test_get_job_data_by_job_id_name(as_db: str, autosubmit_exp):
     )
     db_manager.initialize()
 
-    new_job = JobData(
-        _id=0,  # Doesn't matter on insertion
-        job_name="test_job",
-        rowtype=2,
-    )
+    new_job = JobData(_id=0, job_name="test_job", rowtype=2)
     db_manager.register_submitted_job_data_dc(new_job)
 
     retrieved_job = db_manager.get_job_data_by_job_id_name(new_job.job_id, new_job.job_name)
@@ -213,12 +205,7 @@ def test_get_job_data_max_counter(as_db: str, job_name: str, counters: list[int]
 
     sum_counters = max(counters) if counters else 0
     for counter in counters:
-        new_job = JobData(
-            _id=0,  # Doesn't matter on insertion
-            job_name=job_name,
-            rowtype=2,
-            counter=counter
-        )
+        new_job = JobData(_id=0, counter=counter, job_name=job_name, rowtype=2)
         db_manager.register_submitted_job_data_dc(new_job)
 
     max_counter = db_manager.get_job_data_max_counter(job_name=job_name)
@@ -250,12 +237,7 @@ def test_get_all_last_job_data_dcs(as_db: str, lasts: list[bool], autosubmit_exp
 
     last_rows = lasts.count(True)
     for i, last in enumerate(lasts):
-        new_job = JobData(
-            _id=0,  # Doesn't matter on insertion
-            job_name=f'test_job_{i}',
-            rowtype=2,
-            last=last
-        )
+        new_job = JobData(_id=0, job_name=f'test_job_{i}', rowtype=2, last=last)
         db_manager.register_submitted_job_data_dc(new_job)
 
     last_job_data_dcs = db_manager.get_all_last_job_data_dcs()
@@ -283,12 +265,7 @@ def test_get_job_data_dcs_last_by_wrapper_code(as_db: str, wrapper_code: int, nu
     )
     db_manager.initialize()
 
-    new_job = JobData(
-        _id=0,  # Doesn't matter on insertion
-        job_name=f'test_job_{wrapper_code}',
-        rowtype=wrapper_code,
-        last=1
-    )
+    new_job = JobData(_id=0, job_name=f'test_job_{wrapper_code}', rowtype=wrapper_code, last=1)
     db_manager.register_submitted_job_data_dc(new_job)
 
     job_data_dcs = db_manager.get_job_data_dcs_last_by_wrapper_code(wrapper_code)
@@ -313,11 +290,7 @@ def test_get_job_data_dc_unique_latest_by_job_name(as_db: str, autosubmit_exp):
 
     assert not db_manager.get_job_data_dc_unique_latest_by_job_name(job_name)
 
-    new_job = JobData(
-        _id=0,  # Doesn't matter on insertion
-        job_name=job_name,
-        rowtype=2
-    )
+    new_job = JobData(_id=0, job_name=job_name, rowtype=2)
     db_manager.register_submitted_job_data_dc(new_job)
 
     assert db_manager.get_job_data_dc_unique_latest_by_job_name(job_name)
@@ -338,11 +311,7 @@ def test_update_job_data_dc_by_job_id_name(as_db: str, autosubmit_exp):
 
     job_name = 'test_job'
 
-    new_job = JobData(
-        _id=0,  # Doesn't matter on insertion
-        job_name=job_name,
-        rowtype=2
-    )
+    new_job = JobData(_id=0, job_name=job_name, rowtype=2)
     db_manager.register_submitted_job_data_dc(new_job)
 
     retrieved = db_manager.get_job_data_by_job_id_name(new_job.job_id, new_job.job_name)
@@ -369,12 +338,7 @@ def test_update_list_job_data_dc_by_each_id(as_db: str, autosubmit_exp):
     db_manager.initialize()
 
     jobs = [
-        JobData(
-            _id=i + 1,
-            job_name=f'test_job_{i}',
-            rowtype=2,
-            status='1'
-        )
+        JobData(_id=i + 1, job_name=f'test_job_{i}', status='1', rowtype=2)
         for i in range(3)
     ]
 
@@ -573,7 +537,7 @@ def test_set_current_job_data_rows_last_to_zero_only_touches_last(as_db, autosub
     """The reset only changes ``last`` and ``modified``, not the rest of the row."""
     db_manager = _initialised_manager(as_db, autosubmit_exp)
     db_manager._insert_job_data(
-        JobData(_id=0, counter=0, job_name="job", rowtype=0, status="FAILED", job_id=1)
+        JobData(_id=0, counter=0, job_name="job", status="FAILED", rowtype=0, job_id=1)
     )
     db_manager._insert_job_data(
         JobData(_id=0, counter=0, job_name="other", rowtype=0, job_id=2)

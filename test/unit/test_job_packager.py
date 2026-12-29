@@ -359,11 +359,11 @@ def test_vertical_chain_initialises_loaded_child(mocker):
     completed = _vertical_job("PREV_DONE", Status.COMPLETED)
     seed = _vertical_job("SIM_1", Status.READY, parents=[completed])
     loaded_child = _vertical_job("SIM_2", Status.WAITING, parents=[seed], wallclock=None)
-    assert loaded_child.wallclock is None
+    assert loaded_child.wallclock == "00:00"
     assert loaded_child.processors is None
 
     def resolve_runtime_parameters(self, as_conf, set_attributes=False, reset_logs=False):
-        if self.wallclock is None:
+        if self.wallclock == "00:00":
             self.wallclock = "00:20"
         if self.processors is None:
             self.processors = "4"

@@ -1035,7 +1035,7 @@ def test_recover_last_data_restores_and_marks_finished_jobs(as_conf, mocker):
     job_list.add_job(meaningful)
     job_list.add_job(lost)
 
-    mocked_history = mocker.patch("autosubmit.job.job_list.ExperimentHistory")
+    mocked_history = mocker.patch("autosubmit.history.experiment_history.ExperimentHistory")
     mocked_history.return_value.manager.get_jobs_data_last_row.return_value = {
         lost.name: {"job_id": 7, "out": "out.log", "err": "err.log", "submit": 1600000000},
     }
@@ -1066,7 +1066,7 @@ def test_update_from_file_applies_case_insensitive_changes(as_conf, mocker, tmp_
     update_path = tmp_path / "updated_list_a000.txt"
     job_list._update_file_path = update_path
     update_path.write_text("myjob COMPLETED\n", encoding="utf-8")
-    mocked_change = mocker.patch("autosubmit.job.job_list.change_jobs_status")
+    mocked_change = mocker.patch("autosubmit.job.job_utils.change_jobs_status")
 
     assert job_list.update_from_file() is True
     assert mocked_change.call_args.args[0] == [(job, Status.COMPLETED)]
@@ -1766,7 +1766,7 @@ def test_finished_job_log_recovery_keeps_local_logs_in_db(as_conf, mocker, tmp_p
     job = Job("a000_SIM", 0, Status.COMPLETED, 0)
     job.platform_name = "LOCAL"
 
-    history = mocker.patch("autosubmit.job.job_list.ExperimentHistory")
+    history = mocker.patch("autosubmit.history.experiment_history.ExperimentHistory")
     history.return_value.manager.get_jobs_data_last_row.return_value = {
         "a000_SIM": {
             "job_id": 123,
