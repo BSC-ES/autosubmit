@@ -3376,7 +3376,7 @@ class WrapperJob(Job):
         """Return True if over-wallclock and handled (wrapper set to FAILED)."""
         over_wallclock = False
         for inner_job in [job for job in self.job_list if job.status == Status.RUNNING]:
-            if self._check_inner_job_wallclock(inner_job, vertical_wrapper=self.wrapper_type == "vertical"):
+            if self._check_inner_job_wallclock(inner_job):
                 over_wallclock = True
             if self.is_over_wallclock():
                 over_wallclock = True
@@ -3460,15 +3460,15 @@ class WrapperJob(Job):
 
         return save
 
-    def _check_inner_job_wallclock(self, job: Job, vertical_wrapper) -> bool:
+    @staticmethod
+    def _check_inner_job_wallclock(job: Job) -> bool:
         """This will check if the job is running longer than the wallclock was set to be run.
 
         :param job: The inner job of a job.
         :return: True if the job is running longer then wallclock, otherwise False.
         """
         effective_wallclock = job.wallclock_in_seconds
-        if vertical_wrapper:
-            # For vertical wrappers, the inner job may run self.retrials times consecutively,
-            # so the effective wallclock threshold is self.retrials times the job wallclock.
+        if job.wrapper_type == "vertical":
+            # Allow the initial attempt and all configured retries.
             effective_wallclock *= (job.retrials + 1)
-        return self.is_over_wallclock(effective_wallclock)
+        return job.is_over_wallclock(effective_wallclock)
