@@ -30,6 +30,19 @@ from autosubmit.log.log import AutosubmitCritical
 from autosubmit.scripts._args import DefaultOptions
 
 
+@pytest.fixture
+def experiment_folders(mocker, tmp_path):
+    """Create the folders of the experiments used in the tests.
+
+    :return: The root folder that contains the experiments.
+    """
+    mocker.patch.object(validators.BasicConfig, "LOCAL_ROOT_DIR", str(tmp_path))
+    for expid in ("a001", "b001"):
+        for folder in ("conf", "db"):
+            (tmp_path / expid / folder).mkdir(parents=True)
+    return tmp_path
+
+
 def test_get_host_restrictions():
     """Test _get_host_restrictions."""
     assert validators._get_host_restrictions("", "clean") == []
@@ -445,7 +458,7 @@ def test_validate_expid_different_owner(mocker):
     )
 
 
-def test_validate_expid_valid(mocker):
+def test_validate_expid_valid(mocker, experiment_folders):
     """Test a valid experiment ID owned by the current user.
 
     :param mocker: Pytest mocker fixture.
@@ -476,7 +489,7 @@ def test_validate_expid_valid(mocker):
     log_debug.assert_not_called()
 
 
-def test_validate_expid_multiple_valid(mocker):
+def test_validate_expid_multiple_valid(mocker, experiment_folders):
     """Test multiple valid experiment IDs."""
     opts = mocker.Mock()
     opts.expid = "a001 b001"
@@ -784,6 +797,7 @@ def test_validate_required_files_database_not_writable(mocker, tmp_path):
 )
 def test_validate_expid_ownership_check_depends_on_user_permissions(
     mocker,
+    experiment_folders,
     accepts_other_users,
 ):
     """Test that ownership is checked only when other users are not accepted.
@@ -824,7 +838,7 @@ def test_validate_expid_ownership_check_depends_on_user_permissions(
         log_debug.assert_not_called()
 
 
-def test_validate_expid_other_user_allowed(mocker):
+def test_validate_expid_other_user_allowed(mocker, experiment_folders):
     """Test that an experiment owned by another user is accepted when enabled.
 
     :param mocker: Pytest mocker fixture.
@@ -868,3 +882,48 @@ def test_default_options_do_not_accept_other_users():
     :return: None.
     """
     assert DefaultOptions.accepts_other_users is False
+
+
+@pytest.mark.parametrize(
+    "command,folder,fails",
+    [
+        ("inspect", "conf", True),
+        ("create", "conf", True),
+        ("create", "db", True),
+        ("inspect", "db", False),
+        ("delete", "db", False),
+    ],
+)
+def test_validate_expid_missing_folder(
+    mocker, experiment_folders, command, folder, fails
+):
+    """Test that only the folders a command needs are required.
+
+    :param command: The Autosubmit sub-command name.
+    :param folder: The folder missing from the experiment.
+    :param fails: Whether the validation must fail.
+    """
+    opts = mocker.Mock()
+    opts.expid = "a001"
+    opts.accepts_multiple_expids = False
+    opts.accepts_other_users = True
+    mocker.patch(
+        "autosubmit.scripts._validation.experiment_exists",
+        return_value=True,
+    )
+    log_error = mocker.patch("autosubmit.scripts._validation.Log.error")
+    missing = experiment_folders / "a001" / folder
+    missing.rmdir()
+
+    if not fails:
+        validators.validate_expid(command, opts)
+        log_error.assert_not_called()
+        return
+
+    with pytest.raises(SystemExit) as error:
+        validators.validate_expid(command, opts)
+
+    assert error.value.code == 1
+    log_error.assert_called_once_with(
+        f"Experiment 'a001' is missing the required directory: {missing}"
+    )

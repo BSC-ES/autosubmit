@@ -15,6 +15,7 @@ several bug fixes and enhancements to improve the overall user experience.
 **Bug fixes:**
 
 - Fix `autosubmit.lock` not being deleted after `create` and `run`; `archive` and `delete` now acquire it too #3033 #3055
+- Show a clear error instead of a traceback when the `conf` or `db` folder of an experiment is missing #3362
 - Fix multi-member PJM job lookup output parsing #3255 (thanks @1cbyc)
 - Remove the unrelated `--filter_status` option from `autosubmit expid` #3241 (thanks @1cbyc)
 - Fixed `DELAY_RETRY_TIME` not matching the documented `+N` and `*N` delay sequences #3138
