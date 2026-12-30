@@ -312,6 +312,36 @@ def test_set_version(autosubmit_config: 'AutosubmitConfigFactory', experiment_jo
     assert as_conf.check_jobs_conf() == expected
 
 
+@pytest.mark.parametrize("existing", [False, True])
+def test_set_last_as_command_writes_misc_without_warning(autosubmit_config, tmp_path, mocker, existing):
+    as_conf = autosubmit_config(expid=_EXPID, experiment_data={})
+    as_conf.conf_folder_yaml = tmp_path
+    misc = tmp_path / "as_misc.yml"
+    if existing:
+        misc.write_text("AS_MISC: True\nAS_COMMAND: create\nOTHER: value\n")
+    warning = mocker.patch("autosubmit.config.configcommon.Log.warning")
+
+    as_conf.set_last_as_command("run")
+
+    expected = "AS_MISC: True\nAS_COMMAND: run\n"
+    if existing:
+        expected += "OTHER: value\n"
+    assert misc.read_text() == expected
+    warning.assert_not_called()
+
+
+def test_set_last_as_command_warns_for_other_read_errors(autosubmit_config, tmp_path, mocker):
+    as_conf = autosubmit_config(expid=_EXPID, experiment_data={})
+    as_conf.conf_folder_yaml = tmp_path
+    (tmp_path / "as_misc.yml").mkdir()
+    warning = mocker.patch("autosubmit.config.configcommon.Log.warning")
+
+    with pytest.raises(IsADirectoryError):
+        as_conf.set_last_as_command("run")
+
+    warning.assert_called_once()
+
+
 @pytest.mark.parametrize(
     "parameter, value, error_msg",
     [

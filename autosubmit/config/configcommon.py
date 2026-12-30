@@ -2882,8 +2882,9 @@ class AutosubmitConfig:
         :param command: current autosubmit command
         """
         misc = self.conf_folder_yaml / "as_misc.yml"
+        default_content = f"AS_MISC: True\nAS_COMMAND: {command}\n"
         try:
-            content = open(misc, "r").read()
+            content = misc.read_text()
             if re.search("AS_MISC:.*", content):
                 content = content.replace(
                     re.search("AS_MISC:.*", content).group(0), "AS_MISC: True"
@@ -2897,11 +2898,13 @@ class AutosubmitConfig:
                 )
             else:
                 content = content + f"AS_COMMAND: {command}\n"
+        except FileNotFoundError:
+            content = default_content
         except Exception as e:
             Log.warning(
                 f"Failed to set last Autosubmit command, using fallback: {str(e)}"
             )
-            content = f"AS_MISC: True\nAS_COMMAND: {command}\n"
+            content = default_content
         with open(misc, "w") as file:
             file.write(content)
         os.chmod(misc, 0o755)
