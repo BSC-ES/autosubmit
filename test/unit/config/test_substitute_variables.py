@@ -269,3 +269,151 @@ def test_substitute_placeholders_after_all_files_loaded(autosubmit_config, tmpdi
 
     assert as_conf.experiment_data["TEST_IN_PLACE"] == "something/first/something"
     assert as_conf.experiment_data["TEST_AT_THE_END"] == "something/last/something"
+
+
+def test_substitute_standalone_upper_lower_placeholders(autosubmit_config) -> None:
+    """Placeholders with only ``,,`` or ``^^`` modifiers are detected and substituted."""
+    data = {
+        "DEFAULT": {"EXPID": "a000", "HPCARCH": "BSC-MARENOSTRUM5"},
+        "SECTION": {"MIXED": "Watermelon", "LOWER": "model"},
+        "ONLY_LOWER": "%SECTION.MIXED,,%",
+        "ONLY_UPPER": "%SECTION.LOWER^^%",
+        "ONLY_SPECIAL_LOWER": "%^SECTION.MIXED,,%",
+        "ONLY_SPECIAL_UPPER": "%^SECTION.LOWER^^%",
+        "JOBS": {
+            "SYNCHRONIZE": {
+                "FILE": (
+                    "templates/synchronize.tmpl.sh "
+                    "platforms/%DEFAULT.HPCARCH,,%/environment.sh "
+                    "platforms/%DEFAULT.HPCARCH,,%/functions.sh"
+                ),
+                "SINGLE": "platforms/%DEFAULT.HPCARCH,,%/only.sh",
+            },
+            "SINGLE_FILE": {
+                "FILE": "platforms/%DEFAULT.HPCARCH,,%/run.sh",
+            },
+        },
+    }
+    as_conf = autosubmit_config(expid="a000", experiment_data=data)
+    as_conf.experiment_data = as_conf.normalize_variables(
+        as_conf.experiment_data, must_exists=True
+    )
+    as_conf.experiment_data = as_conf.deep_read_loops(as_conf.experiment_data)
+    as_conf.experiment_data = as_conf.substitute_dynamic_variables(
+        as_conf.experiment_data, in_the_end=True
+    )
+
+    assert as_conf.experiment_data["ONLY_LOWER"] == "watermelon"
+    assert as_conf.experiment_data["ONLY_UPPER"] == "MODEL"
+    assert as_conf.experiment_data["ONLY_SPECIAL_LOWER"] == "watermelon"
+    assert as_conf.experiment_data["ONLY_SPECIAL_UPPER"] == "MODEL"
+    assert as_conf.experiment_data["JOBS"]["SYNCHRONIZE"]["FILE"] == (
+        "templates/synchronize.tmpl.sh"
+    )
+    assert as_conf.experiment_data["JOBS"]["SYNCHRONIZE"]["ADDITIONAL_FILES"] == [
+        "platforms/bsc-marenostrum5/environment.sh",
+        "platforms/bsc-marenostrum5/functions.sh",
+    ]
+    assert as_conf.experiment_data["JOBS"]["SYNCHRONIZE"]["SINGLE"] == (
+        "platforms/bsc-marenostrum5/only.sh"
+    )
+    assert as_conf.experiment_data["JOBS"]["SINGLE_FILE"]["FILE"] == (
+        "platforms/bsc-marenostrum5/run.sh"
+    )
+    assert as_conf.experiment_data["JOBS"]["SINGLE_FILE"]["ADDITIONAL_FILES"] == []
+
+
+def test_reload_with_case_modifiers_in_custom_config_and_job_files(
+    autosubmit_config,
+) -> None:
+    """Reload resolves ``,,`` / ``^^`` placeholders in ``CUSTOM_CONFIG`` and ``JOBS.*.FILE``."""
+    as_conf = autosubmit_config(expid="a000", experiment_data={})
+    exp_dir = Path(BasicConfig.LOCAL_ROOT_DIR, as_conf.expid)
+    conf_dir = exp_dir / "conf"
+    proj_conf_dir = exp_dir / "proj" / "project_files" / "conf"
+    conf_dir.mkdir(parents=True, exist_ok=True)
+    proj_conf_dir.mkdir(parents=True, exist_ok=True)
+
+    minimal_yml = {
+        "DEFAULT": {
+            "EXPID": "a000",
+            "HPCARCH": "BSC-MARENOSTRUM5",
+            "CUSTOM_CONFIG": {
+                "PRE": [
+                    "%PROJDIR%/conf/workflow.yml",
+                    "%PROJDIR%/conf/jobs_%RUN.WORKFLOW,,%.yml",
+                ]
+            },
+        },
+        "PROJECT": {
+            "PROJECT_TYPE": "none",
+            "PROJECT_DESTINATION": "project_files",
+        },
+    }
+    workflow_yml = {
+        "RUN": {
+            "WORKFLOW": "ECEARTH",
+        }
+    }
+    jobs_yml = {
+        "JOBS": {
+            "SYNCHRONIZE": {
+                "FILE": (
+                    "templates/synchronize.tmpl.sh "
+                    "platforms/%DEFAULT.HPCARCH,,%/environment.sh "
+                    "unit_tests/utils.sh "
+                    "platforms/common_functions.sh "
+                    "platforms/%DEFAULT.HPCARCH,,%/functions.sh "
+                    "%DEFAULT.EXPID%_experiment.yml"
+                ),
+                "UPPER_TAG": "%RUN.WORKFLOW^^%",
+                "RUNNING": "once",
+            }
+        }
+    }
+
+    yaml = YAML()
+    with (conf_dir / "minimal.yml").open("w", encoding="UTF-8") as fh:
+        yaml.dump(minimal_yml, fh)
+    with (proj_conf_dir / "workflow.yml").open("w", encoding="UTF-8") as fh:
+        yaml.dump(workflow_yml, fh)
+    with (proj_conf_dir / "jobs_ecearth.yml").open("w", encoding="UTF-8") as fh:
+        yaml.dump(jobs_yml, fh)
+
+    as_conf = autosubmit_config(expid="a000", experiment_data={})
+    as_conf.reload(force_load=True)
+
+    sync_job = as_conf.experiment_data["JOBS"]["SYNCHRONIZE"]
+    assert sync_job["FILE"] == "templates/synchronize.tmpl.sh"
+    assert sync_job["ADDITIONAL_FILES"] == [
+        "platforms/bsc-marenostrum5/environment.sh",
+        "unit_tests/utils.sh",
+        "platforms/common_functions.sh",
+        "platforms/bsc-marenostrum5/functions.sh",
+        "a000_experiment.yml",
+    ]
+    assert sync_job["UPPER_TAG"] == "ECEARTH"
+
+
+def test_parse_data_loops_preserves_case_modifiers(autosubmit_config) -> None:
+    """``FOR`` loops detect and preserve ``,,`` / ``^^`` modifiers in loop values."""
+    data = {
+        "ARCH": "BSC-MARENOSTRUM5",
+        "JOBS": {
+            "TASK": {
+                "FOR": {
+                    "NAME": ["a", "b"],
+                    "SCRIPT_PATH": [
+                        "platforms/%ARCH,,%/a.sh",
+                        "platforms/%ARCH^^%/b.sh",
+                    ],
+                },
+                "RUNNING": "once",
+            }
+        },
+    }
+    as_conf = autosubmit_config(expid="a000", experiment_data=data)
+    result = as_conf.unify_conf(current_data={}, new_data=data)
+
+    assert result["JOBS"]["TASK_A"]["SCRIPT_PATH"] == "platforms/bsc-marenostrum5/a.sh"
+    assert result["JOBS"]["TASK_B"]["SCRIPT_PATH"] == "platforms/BSC-MARENOSTRUM5/b.sh"

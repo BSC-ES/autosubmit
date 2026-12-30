@@ -974,3 +974,147 @@ def test_normalize_wrappers_warning_unknown_job(autosubmit_config, mocker):
     Log.warning.assert_called_once_with(
         "JOBS_IN_WRAPPER in WRAPPERS.WRAPPER1 contains job: NON_EXISTENT_JOB that is not defined in JOBS section"
     )
+
+
+@pytest.mark.parametrize(
+    "files_input,expected_file,expected_additional",
+    [
+        pytest.param(
+            "templates/synchronize.tmpl.sh platforms/%DEFAULT.HPCARCH,,%/environment.sh "
+            "unit_tests/utils.sh platforms/common_functions.sh "
+            "platforms/%DEFAULT.HPCARCH,,%/functions.sh %DEFAULT.EXPID%_experiment.yml",
+            "templates/synchronize.tmpl.sh",
+            [
+                "platforms/%DEFAULT.HPCARCH,,%/environment.sh",
+                "unit_tests/utils.sh",
+                "platforms/common_functions.sh",
+                "platforms/%DEFAULT.HPCARCH,,%/functions.sh",
+                "%DEFAULT.EXPID%_experiment.yml",
+            ],
+            id="space_separated_with_lowercase_modifier",
+        ),
+        pytest.param(
+            "templates/synchronize.tmpl.sh, platforms/%DEFAULT.HPCARCH,,%/environment.sh, "
+            "platforms/%DEFAULT.HPCARCH,,%/functions.sh",
+            "templates/synchronize.tmpl.sh",
+            [
+                "platforms/%DEFAULT.HPCARCH,,%/environment.sh",
+                "platforms/%DEFAULT.HPCARCH,,%/functions.sh",
+            ],
+            id="comma_separated_with_lowercase_modifier",
+        ),
+        pytest.param(
+            "platforms/%DEFAULT.HPCARCH,,%/synchronize.sh",
+            "platforms/%DEFAULT.HPCARCH,,%/synchronize.sh",
+            [],
+            id="single_file_with_lowercase_modifier",
+        ),
+        pytest.param(
+            "templates/main.sh platforms/%^DEFAULT.HPCARCH,,%/env.sh",
+            "templates/main.sh",
+            ["platforms/%^DEFAULT.HPCARCH,,%/env.sh"],
+            id="space_separated_with_special_lowercase_modifier",
+        ),
+    ],
+)
+def test_normalize_files_preserves_lowercase_placeholder_modifier(
+    autosubmit_config,
+    files_input: str,
+    expected_file: str,
+    expected_additional: list[str],
+) -> None:
+    """Normalization does not split ``,,`` lowercase modifiers inside ``FILE``."""
+    data = {
+        "JOBS": {
+            "SYNCHRONIZE": {
+                "FILE": files_input,
+            }
+        }
+    }
+    as_conf = autosubmit_config(expid="t000", experiment_data=data)
+    normalized = as_conf.normalize_variables(data, must_exists=True)
+
+    assert normalized["JOBS"]["SYNCHRONIZE"]["FILE"] == expected_file
+    assert normalized["JOBS"]["SYNCHRONIZE"]["ADDITIONAL_FILES"] == expected_additional
+
+
+@pytest.mark.parametrize(
+    "directive,expected_pre,expected_post",
+    [
+        pytest.param(
+            "%PROJDIR%/conf/platforms.yml %PROJDIR%/conf/jobs_%RUN.WORKFLOW,,%.yml",
+            ["%PROJDIR%/conf/platforms.yml", "%PROJDIR%/conf/jobs_%RUN.WORKFLOW,,%.yml"],
+            [],
+            id="str_space_separated",
+        ),
+        pytest.param(
+            "%PROJDIR%/conf/platforms.yml,%PROJDIR%/conf/jobs_%RUN.WORKFLOW,,%.yml",
+            ["%PROJDIR%/conf/platforms.yml", "%PROJDIR%/conf/jobs_%RUN.WORKFLOW,,%.yml"],
+            [],
+            id="str_comma_separated",
+        ),
+        pytest.param(
+            {
+                "PRE": "%PROJDIR%/conf/platforms.yml,%PROJDIR%/conf/jobs_%RUN.WORKFLOW,,%.yml",
+                "POST": "%PROJDIR%/conf/post_%RUN.WORKFLOW,,%.yml",
+            },
+            ["%PROJDIR%/conf/platforms.yml", "%PROJDIR%/conf/jobs_%RUN.WORKFLOW,,%.yml"],
+            ["%PROJDIR%/conf/post_%RUN.WORKFLOW,,%.yml"],
+            id="dict_pre_and_post",
+        ),
+    ],
+)
+def test_parse_custom_conf_directive_preserves_lowercase_placeholder_modifier(
+    autosubmit_config,
+    directive: str | dict[str, str],
+    expected_pre: list[str],
+    expected_post: list[str],
+) -> None:
+    """Custom config parsing keeps ``,,`` modifiers inside placeholders intact."""
+    as_conf = autosubmit_config(expid="t000", experiment_data={})
+    parsed = as_conf.parse_custom_conf_directive(directive)
+
+    assert parsed["PRE"] == expected_pre
+    assert parsed["POST"] == expected_post
+
+
+def test_normalize_wrappers_and_notify_on_preserve_lowercase_placeholder_modifier(
+    autosubmit_config,
+) -> None:
+    """Wrapper job lists and ``NOTIFY_ON`` do not split on ``,,`` inside placeholders."""
+    data = {
+        "JOBS": {
+            "JOB1": {
+                "NOTIFY_ON": "FAILED %ALERT.STATUS,,%",
+            },
+            "JOB2": {
+                "NOTIFY_ON": "FAILED, %ALERT.STATUS,,%",
+            },
+        },
+        "WRAPPERS": {
+            "W1": {"JOBS_IN_WRAPPER": "JOB1 %EXTRA.JOB,,%", "TYPE": "vertical"},
+            "W2": {"JOBS_IN_WRAPPER": "JOB1, %EXTRA.JOB,,%", "TYPE": "vertical"},
+            "W3": {"JOBS_IN_WRAPPER": "['JOB1', '%EXTRA.JOB,,%']", "TYPE": "vertical"},
+        },
+    }
+    as_conf = autosubmit_config(expid="t000", experiment_data=data)
+    normalized = as_conf.normalize_variables(data, must_exists=False)
+
+    assert normalized["JOBS"]["JOB1"]["NOTIFY_ON"] == ["FAILED", "%ALERT.STATUS,,%"]
+    assert normalized["JOBS"]["JOB2"]["NOTIFY_ON"] == ["FAILED", "%ALERT.STATUS,,%"]
+    assert normalized["WRAPPERS"]["W1"]["JOBS_IN_WRAPPER"] == ["JOB1", "%EXTRA.JOB,,%"]
+    assert normalized["WRAPPERS"]["W2"]["JOBS_IN_WRAPPER"] == ["JOB1", "%EXTRA.JOB,,%"]
+    assert normalized["WRAPPERS"]["W3"]["JOBS_IN_WRAPPER"] == ["JOB1", "%EXTRA.JOB,,%"]
+
+
+def test_normalize_wrappers_still_rejects_empty_double_comma(autosubmit_config) -> None:
+    """Literal ``,,`` outside placeholders is still rejected as an empty job name."""
+    data = {
+        "JOBS": {"JOB1": {}, "JOB2": {}},
+        "WRAPPERS": {
+            "W1": {"JOBS_IN_WRAPPER": "JOB1,,JOB2", "TYPE": "vertical"},
+        },
+    }
+    as_conf = autosubmit_config(expid="t000", experiment_data=data)
+    with pytest.raises(AutosubmitCritical):
+        as_conf._normalize_wrappers_section(data, raise_exception=True)
