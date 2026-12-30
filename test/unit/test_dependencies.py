@@ -1368,3 +1368,14 @@ def test_get_filters_to_apply(joblist, mocker, relationships_input, expected):
     dependency = Dependency(section="test")
     result = joblist.get_filters_to_apply(mocker.Mock(), dependency)
     assert result == expected
+
+
+def test_recursion_print_does_not_share_visited_jobs(joblist):
+    """Test that a call does not remember the jobs visited by a previous call."""
+    job = Job("A", 1, Status.READY, 0)
+
+    first = joblist._recursion_print(job, 0, nocolor=True)
+    second = joblist._recursion_print(job, 0, nocolor=True)
+
+    assert "A" in first
+    assert first == second

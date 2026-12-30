@@ -192,7 +192,6 @@ upgrade = "autosubmit.scripts.upgrade:main"
 
 [tool.ruff.lint]
 ignore = [
-    "B006",
     "B008",
     "B017",
     "BLE001",
