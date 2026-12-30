@@ -828,9 +828,11 @@ class JobList:
             for job in jobs_gen:
                 self._apply_jobs_edge_info(job, dependencies)
 
-    def _deep_map_dependencies(self, section, jobs_data, option, dependency_list=set(),
+    def _deep_map_dependencies(self, section, jobs_data, option, dependency_list: set | None = None,
                                strip_keys=True) -> set:
         """Recursive function to map dependencies of dependencies"""
+        if dependency_list is None:
+            dependency_list = set()
         if section in dependency_list:
             return dependency_list
         dependency_list.add(section)
@@ -996,8 +998,10 @@ class JobList:
         return dependencies
 
     @staticmethod
-    def _parse_filters_to_check(list_of_values_to_check, value_list=[],
+    def _parse_filters_to_check(list_of_values_to_check, value_list: list | None = None,
                                 level_to_check="DATES_FROM") -> list:
+        if value_list is None:
+            value_list = []
         final_values = []
         list_of_values_to_check = str(list_of_values_to_check).upper()
         if list_of_values_to_check is None:
@@ -1018,7 +1022,7 @@ class JobList:
         return final_values
 
     @staticmethod
-    def _parse_filter_to_check(value_to_check, value_list=[], level_to_check="DATES_FROM",
+    def _parse_filter_to_check(value_to_check, value_list: list | None = None, level_to_check="DATES_FROM",
                                splits=None) -> list:
         """Parse the filter to check and return the value to check.
         Selection process:
@@ -1031,6 +1035,8 @@ class JobList:
         :param value_list: list of values to check. Dates, members, chunks or splits.
         :return: parsed value to check.
         """
+        if value_list is None:
+            value_list = []
         step = 1
         if "SPLITS" in level_to_check:
             if "auto" in value_to_check:
@@ -4009,7 +4015,7 @@ class JobList:
             return 'Job List object'
         return "\n".join(results)
 
-    def _recursion_print(self, job, level, visited=[], status_change=None, nocolor=False) -> str:
+    def _recursion_print(self, job, level, visited: list | None = None, status_change=None, nocolor=False) -> str:
         """Returns the list of children in a recursive way
         Traverses the dependency tree
 
@@ -4020,6 +4026,8 @@ class JobList:
 
         :return: parent + list of children
         """
+        if visited is None:
+            visited = []
         result = ""
         if job.name not in visited:
             visited.append(job.name)
