@@ -179,7 +179,8 @@ def validate_expid(command: str, opts: ExpidOptions) -> None:
 
     * be valid (alphanumeric and at least 4 characters long);
     * exist on disk and/or in the database;
-    * be owned by the current user.
+    * be owned by the current user;
+    * have a ``conf`` folder, and also a ``db`` folder for ``create``.
 
     If any condition is not met, an error message is printed and the command
     exits with a non-zero status.
@@ -223,6 +224,13 @@ def validate_expid(command: str, opts: ExpidOptions) -> None:
                 exit(1)
         else:
             Log.debug(f"Skipping ownership check for experiment '{expid}'.")
+
+        required_folders = ["conf", "db"] if command == "create" else ["conf"]
+        for folder in required_folders:
+            path = BasicConfig.expid_dir(expid) / folder
+            if not path.is_dir():
+                Log.error(f"Experiment '{expid}' is missing the required directory: {path}")
+                exit(1)
 
 
 def validate_expid_required_args(command: str, opts: ExpidOptions) -> None:
