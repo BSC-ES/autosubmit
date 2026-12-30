@@ -555,6 +555,7 @@ def test_validate_expid_required_args_missing(
     opts = mocker.Mock()
     opts.description = description
     opts.HPC = hpc
+    opts.copy = None
 
     log_error = mocker.patch(
         "autosubmit.scripts._validation.Log.error",

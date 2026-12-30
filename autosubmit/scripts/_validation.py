@@ -235,6 +235,15 @@ def validate_expid_required_args(command: str, opts: ExpidOptions) -> None:
         Log.error("You must provide an experiment description (-d/--description)")
         exit(1)
 
+    if opts.HPC is None:
+        if opts.copy:
+            # An empty HPC passed to expid_fn preserves the copied configuration.
+            opts.HPC = ""
+            return
+        if command == "expid":
+            opts.HPC = "local"
+            return
+
     if opts.HPC is None or not opts.HPC.strip():
         Log.error("You must provide an HPC (-H/--HPC)")
         exit(1)

@@ -517,6 +517,58 @@ def test_copy_expid_fn(fake_hpc: str, expected_hpc: str):
     assert hpc_result_copy == expected_hpc
 
 
+@pytest.mark.parametrize("command", ["expid", "testcase"])
+@pytest.mark.parametrize("override", [None, "local"])
+def test_cli_copy_hpc_default(command: str, override: str | None):
+    """The actual CLI keeps the source HPC when copying unless -H is given."""
+    from autosubmit.scripts.autosubmit import _autosubmit
+
+    install()
+    original_id = expid_fn("original", "mn5", minimal_configuration=True)
+    args = [command, "--copy", original_id, "-d", "copy experiment"]
+    if override is not None:
+        args.extend(["-H", override])
+    assert _autosubmit(args) == 0
+
+    descriptions = describe()
+    assert descriptions
+    copies = [item for item in descriptions if item.description == "copy experiment"]
+    assert len(copies) == 1
+    assert copies[0].hpc.lower() == (override or "mn5")
+
+
+@pytest.mark.parametrize("command", ["expid", "testcase"])
+def test_cli_copy_rejects_explicit_blank_hpc(command: str):
+    """An explicit blank -H is still invalid, unlike an omitted option."""
+    from autosubmit.scripts.autosubmit import _autosubmit
+
+    install()
+    original_id = expid_fn("original", "mn5", minimal_configuration=True)
+    with pytest.raises(SystemExit) as error:
+        _autosubmit([command, "-y", original_id, "-d", "copy experiment", "-H", ""])
+    assert error.value.code != 0
+
+
+def test_cli_new_expid_defaults_to_local():
+    """Omitting -H for a new expid retains the previous local default."""
+    from autosubmit.scripts.autosubmit import _autosubmit
+
+    install()
+    assert _autosubmit(["expid", "-d", "new experiment"]) == 0
+    descriptions = describe()
+    assert descriptions and descriptions[0].hpc.lower() == "local"
+
+
+def test_cli_new_testcase_requires_hpc():
+    """A new testcase still requires -H when no source experiment is provided."""
+    from autosubmit.scripts.autosubmit import _autosubmit
+
+    install()
+    with pytest.raises(SystemExit) as error:
+        _autosubmit(["testcase", "-d", "new experiment"])
+    assert error.value.code != 0
+
+
 def test_copy_expid_no():
     """Copying expid, but choosing another HPC value must create a new experiment with the chosen HPC value
 

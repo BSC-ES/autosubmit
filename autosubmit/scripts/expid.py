@@ -23,7 +23,8 @@ Creates a new experiment and returns its Experiment ID. The experiment can
 be created with default or minimal configuration, copied from an existing
 experiment, or configured to use files from a Git repository.
 
-An HPC and description must be specified for the experiment, and the experiment
+A description must be specified for the experiment. New experiments default to
+the local HPC; copies keep the original HPC unless overridden. The experiment
 type can be set to operational, evaluation, or testcase.
 
 examples:
@@ -60,12 +61,12 @@ class ExpidCommandOptions(DefaultOptions):
     testcase: bool
     dummy: bool
     minimal_configuration: bool
-    copy: bool
+    copy: str | None
     git_repo: str
     git_branch: str
     git_as_conf: str
     use_local_minimal: bool
-    HPC: str
+    HPC: str | None
     description: str
 
 
@@ -140,8 +141,7 @@ def args_parser() -> ArgumentParser:
         "-H",
         "--HPC",
         required=False,
-        default="local",
-        help="Specify the HPC to use for the experiment.",
+        help="Specify the HPC to use (local for new experiments, original HPC for copies).",
     )
     parser.add_argument(
         "-d",
