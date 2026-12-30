@@ -297,8 +297,9 @@ class ParamikoSubmitter:
             try:
                 remote_platform.root_dir = (Path(remote_platform.scratch) / remote_platform.project /
                                             remote_platform.user / remote_platform.expid)
-                # FIXME: Why is ``update_cmds`` not in ``ParamikoPlatform``? Base classes have it defined...
-                #        Probably a bug (even if harmless).
+                # These settings feed each scheduler's derived commands and paths. The
+                # concrete PS, PJM, PBS, ECACCESS and SLURM classes rebuild them here;
+                # ParamikoPlatform's default hook is intentionally a no-op.
                 remote_platform.update_cmds()
 
                 self.platforms[platform_used] = remote_platform

@@ -2068,8 +2068,12 @@ class ParamikoPlatform(Platform):
             Log.warning(f"X11 display not found: {e}")
             self.local_x11_display = None
 
-    def update_cmds(self):
-        """Updates commands for this platform. """
+    def update_cmds(self) -> None:
+        """Refresh paths and commands derived from platform configuration.
+
+        The default is intentionally empty. Concrete platform classes override
+        this hook when their command templates depend on settings loaded later.
+        """
         # pragma: no cover
 
     def _check_and_cancel_duplicated_job_names(self, scripts_to_submit: dict[str, 'JobPackageBase']) -> None:
