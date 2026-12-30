@@ -589,3 +589,29 @@ def test_get_platform_simple(mocker, experiment_data, platform_type):
         "platform",
         experiment_data,
     )
+
+
+def test_load_platforms_refreshes_remote_log_dir(autosubmit_config):
+    """Test that derived paths use the settings loaded from the configuration."""
+    as_conf = autosubmit_config(_EXPID, {
+        'PLATFORMS': {
+            'MN5': {
+                'TYPE': 'slurm',
+                'HOST': 'marenostrum.bsc.es',
+                'USER': 'user',
+                'PROJECT': 'project',
+                'SCRATCH_DIR': '/scratch'
+            }
+        },
+        'JOBS': {
+            'A': {
+                'RUNNING': 'once',
+                'SCRIPT': 'sleep 0',
+                'PLATFORM': 'mn5'
+            }
+        }
+    })
+    submitter = ParamikoSubmitter(as_conf, None, None)
+    platform = submitter.platforms['MN5']
+
+    assert platform.remote_log_dir == platform.root_dir / f"LOG_{_EXPID}"
